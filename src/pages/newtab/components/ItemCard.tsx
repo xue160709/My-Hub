@@ -20,6 +20,8 @@ interface ItemCardProps {
   // 扩展元数据 (替代旧的 badges)
   timeLabel?: string;      // 格式化后的时间字符串，如 "2小时前"
   visitDays?: number;
+  pageCount?: number;
+  onShowPages?: () => void;
   onOpen?: () => void;
   visitCount?: number;     // 访问次数
   device?: string;         // 设备名称，如 "Laptop"
@@ -43,6 +45,8 @@ export const ItemCard: React.FC<ItemCardProps> = ({
   timeLabel,
   visitCount,
   visitDays,
+  pageCount,
+  onShowPages,
   onOpen,
   device,
   actions,
@@ -184,6 +188,12 @@ export const ItemCard: React.FC<ItemCardProps> = ({
             acc.push(el);
             return acc;
           }, [])}
+          {pageCount && onShowPages && (
+            <button type="button" aria-haspopup="dialog" aria-label={title + ' · ' + pageCount + ' 个页面'}
+              className="ml-auto pl-2 text-main font-medium hover:underline" onClick={onShowPages}>
+              {pageCount} 个页面 ›
+            </button>
+          )}
         </div>
       )}
     </div>

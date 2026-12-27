@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import { getAllBookmarkTags } from '../../../db/indexedDB';
 import { getBookmarkSuggestionSystemPrompt } from '../../../lib/bookmarkSuggestionPrompts';
 import { buildTagGenerationPrompt } from '../../../lib/tagGenerationPrompts';
-import { extractJsonString, unwrapCodeFence } from '../../../lib/llmUtils';
-import { localInstructions, suggestionSchema } from '../../../services/localModel';
+import { extractJsonString, unwrapCodeFence, getLLMSettings } from '../../../lib/llmUtils';
+import { suggestLocal } from '../../../services/localBookmarks';
 import { sendMessage } from '../../../services/llmService';
 
 type Node = chrome.bookmarks.BookmarkTreeNode;
@@ -32,11 +32,13 @@ export function parseTagResponse(text: string, withFolder: boolean) {
 
 export function useBookmarkAI(setTags: Dispatch<SetStateAction<string[]>>, setFolder?: (id: string) => void) {
   const [statusMessage, setStatusMessage] = useState('');
+  const [originalTags, setOriginalTags] = useState<string[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const current = useRef<AbortController | null>(null);
   useEffect(() => () => current.current?.abort(), []);
 
   function cancel() {
+    setOriginalTags([]);
     if (!current.current) return;
     current.current.abort();
     current.current = null;
@@ -49,12 +51,27 @@ export function useBookmarkAI(setTags: Dispatch<SetStateAction<string[]>>, setFo
     current.current?.abort();
     const controller = new AbortController();
     current.current = controller;
+    const local = getLLMSettings().prioritizeGeminiNano;
+    setOriginalTags([]);
     setIsGenerating(true);
     setStatusMessage(withFolder ? '正在建议标签和文件夹…' : '正在生成标签…');
     try {
       const [rows, tree] = await Promise.all([getAllBookmarkTags(), withFolder ? chrome.bookmarks.getTree() : []]);
       controller.signal.throwIfAborted();
       const prior = [...new Set(rows.flatMap(row => row.tags))];
+      if (local) {
+        const [result] = await suggestLocal([{id: '1', title, url}], {
+          folders: tree[0]?.children, prior, signal: controller.signal,
+          status: message => { if (!controller.signal.aborted) setStatusMessage(message); },
+        });
+        controller.signal.throwIfAborted();
+        setTags(prev => [...new Set([...prev, ...result.tags])]);
+        setOriginalTags(result.originalTags);
+        if (result.folderId) setFolder?.(result.folderId);
+        setStatusMessage('已生成 ' + result.tags.length + ' 个标签' + (result.folderId ? '，并选中建议的文件夹。' : '。'));
+        return;
+      }
+      if (getLLMSettings().prioritizeGeminiNano) throw new Error('模型设置已更改，请重新生成。');
       const ids = new Map<string, string | null>();
       const structure = withFolder ? JSON.stringify(folders(tree[0]?.children || [], ids)) : undefined;
       const system = structure ? getBookmarkSuggestionSystemPrompt(prior, structure) : buildTagGenerationPrompt(prior);
@@ -71,10 +88,7 @@ export function useBookmarkAI(setTags: Dispatch<SetStateAction<string[]>>, setFo
           setStatusMessage('已生成 ' + result.tags.length + ' 个标签' + (folderId ? '，并选中建议的文件夹。' : '。'));
         },
         onError: error => { if (!controller.signal.aborted) setStatusMessage(error.message); },
-      }, controller.signal, {
-        stream: true, localSystem: localInstructions(prior, structure), localInput: input,
-        localSchema: withFolder ? suggestionSchema() : undefined,
-      });
+      }, controller.signal);
     } catch (error) {
       if (!controller.signal.aborted) setStatusMessage((error as Error).message || '生成失败，请重试。');
     } finally {
@@ -84,5 +98,5 @@ export function useBookmarkAI(setTags: Dispatch<SetStateAction<string[]>>, setFo
       }
     }
   }
-  return { statusMessage, setStatusMessage, isGenerating, generate, cancel };
+  return { originalTags, statusMessage, setStatusMessage, isGenerating, generate, cancel };
 }

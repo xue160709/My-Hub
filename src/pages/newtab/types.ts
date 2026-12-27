@@ -15,6 +15,8 @@ export interface RecommendationItem
    * The number of unique days the item was visited within the specified time window.
    */
   visitsInWindow: number;
+  recommendationKey?: string;
+  subpages?: { url: string; title: string; visitsInWindow: number }[];
   /**
    * Whether this item is from bookmarks
    */

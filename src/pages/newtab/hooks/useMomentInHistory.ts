@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getAllBookmarkTags } from '../../../db/indexedDB';
 import { frequentPages, indexBookmarks } from '../../../lib/home';
+import { readBehavior, timeWindows } from '../../../lib/behavior';
 
-export function useMomentInHistory() {
+export function useMomentInHistory(hidden: string[]) {
   const [bookmarks, setBookmarks] = useState<ReturnType<typeof indexBookmarks>>(new Map());
-  const [days, setDays] = useState<chrome.history.HistoryItem[][]>([]);
+  const [behavior, setBehavior] = useState<Awaited<ReturnType<typeof readBehavior>>>();
+  const [ready, setReady] = useState(false);
   const [warning, setWarning] = useState('');
-  const [timeRange, setTimeRange] = useState('');
+  const [now] = useState(() => new Date());
+  const timeRange = useMemo(() => timeWindows(now).label, [now]);
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(n => n + 1);
@@ -19,7 +22,7 @@ export function useMomentInHistory() {
     events.forEach(event => event.addListener(reload));
     Promise.all([chrome.bookmarks.getTree(), getAllBookmarkTags()]).then(([tree, tags]) => {
       if (active) setBookmarks(indexBookmarks(tree, tags));
-    }).catch(() => { if (active) setWarning('书签暂时无法加载。'); });
+    }).catch(() => { if (active) setWarning('书签暂时无法加载。'); }).finally(() => { if (active) setReady(true); });
     return () => {
       active = false;
       clearTimeout(timer);
@@ -29,26 +32,17 @@ export function useMomentInHistory() {
 
   useEffect(() => {
     let active = true;
-    const now = new Date();
-    const first = Math.max(0, now.getHours() - 1);
-    const end = Math.min(24, now.getHours() + 2);
-    setTimeRange('(' + first + ':00 – ' + end + ':00)');
-    const queries = Array.from({ length: 14 }, (_, i) => {
-      const date = new Date(now);
-      date.setDate(now.getDate() - i);
-      const startTime = date.setHours(first, 0, 0, 0);
-      const endTime = Math.min(now.getTime(), date.setHours(end, 0, 0, 0));
-      return chrome.history.search({ text: '', startTime, endTime, maxResults: 10000 });
-    });
-    Promise.allSettled(queries).then(results => {
-      if (!active) return;
-      if (results.some(r => r.status === 'rejected')) setWarning('部分历史记录暂时无法加载。');
-      setDays(results.map(r => r.status === 'fulfilled' ? r.value : []));
-      setLoading(false);
-    });
+    if (!ready) return;
+    readBehavior(now, bookmarks, () => active).then(result => {
+      if (active) setBehavior(result);
+    }).catch(() => {
+      if (active) setWarning('历史记录暂时无法加载。');
+    }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [ready, now, bookmarks]);
 
-  const recommendations = useMemo(() => frequentPages(days, bookmarks), [days, bookmarks]);
-  return { recommendations, timeRange, bookmarks, refresh, warning, loading };
+  const recommendations = useMemo(() => frequentPages(behavior?.days ?? [], bookmarks, hidden, behavior?.weights),
+    [behavior, bookmarks, hidden]);
+  return { recommendations, timeRange, bookmarks, refresh, loading,
+    warning: warning || (behavior?.partial ? '部分历史记录暂时无法加载。' : '') };
 }

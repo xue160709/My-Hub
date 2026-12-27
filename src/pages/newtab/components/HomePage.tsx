@@ -1,7 +1,7 @@
 import { useDismissMenu } from '../../../hooks/useDismissMenu';
 import { Icon } from '../../../components/Icon';
 import { useMomentInHistory } from '../hooks/useMomentInHistory';
-import { uniqueLinks } from '../../../lib/home';
+import { recommendationUrl, uniqueLinks } from '../../../lib/home';
 
 import React, { useState, useRef, useEffect } from 'react';
 import { RecommendationItem, WebCombo } from '../types';
@@ -18,7 +18,6 @@ import { SearchResultItem } from '../../../types/search';
 
 
 export const HomePage = () => {
-  const { recommendations, timeRange, bookmarks, refresh, warning, loading } = useMomentInHistory();
   const [visiblePages, setVisiblePages] = useState(24);
   const [limit, setLimit] = useState(48);
   const [clipboardMessage, setClipboardMessage] = useState('');
@@ -26,6 +25,8 @@ export const HomePage = () => {
     const stored = localStorage.getItem('noMoreDisplayed');
     return stored ? JSON.parse(stored) : [];
   });
+  const { recommendations, timeRange, bookmarks, refresh, warning, loading } = useMomentInHistory(noMoreDisplayed);
+  const [expanded, setExpanded] = useState<RecommendationItem | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const { results: searchResults, loading: searchLoading, failed, limited } = useGlobalSearch(searchTerm, bookmarks);
 
@@ -119,22 +120,26 @@ export const HomePage = () => {
       actions.push({
         label: '添加书签',
         icon: 'bookmark_add',
-        onClick: () => handleOpenBookmarkModal(item),
+        onClick: () => handleOpenBookmarkModal('subpages' in item && item.subpages
+          ? { ...item, title: item.title + ' · ' + item.subpages[0].title } : item),
       });
     }
     
     if (!searchTerm.trim()) actions.push({
       label: '不再推荐',
       icon: 'visibility_off',
-      onClick: () => handleAddToNoMoreDisplayed(item.url),
+      onClick: () => handleAddToNoMoreDisplayed(('recommendationKey' in item && item.recommendationKey) || item.url),
     });
     
     return actions;
   };
 
   const clipboardUrls = new Set(clipboardItems.map(item => item.url));
-  const allItems = [...clipboardItems, ...recommendations.filter(item => !clipboardUrls.has(item.url))]
-    .filter(item => !noMoreDisplayed.includes(item.url));
+  const clipboardKeys = new Set(clipboardItems.map(item => recommendationUrl(item.url)));
+  const allItems: RecommendationItem[] = [
+    ...clipboardItems.filter(item => !noMoreDisplayed.includes(item.url)),
+    ...recommendations.filter(item => !clipboardKeys.has(item.url)),
+  ];
 
   return (
     <div className="hub-home relative">
@@ -220,7 +225,7 @@ export const HomePage = () => {
               <h2 className="text-xl font-bold text-main">此时常看</h2>
             </div>
             <p className="text-secondary ml-7">
-              过去 14 天，你在这个时段经常访问的网页
+              根据过去 30 天同时段的访问习惯和浏览顺序推荐
               <span className="inline-block ml-1 tabular-nums">{timeRange}</span>
             </p>
           </div>
@@ -233,6 +238,8 @@ export const HomePage = () => {
                 title={item.title}
                 hostname={new URL(item.url).hostname}
                 visitDays={item.visitsInWindow || undefined}
+                pageCount={item.subpages?.length}
+                onShowPages={() => setExpanded(item)}
                 timeLabel={clipboardUrls.has(item.url) ? '来自剪贴板' : timeAgo(item.lastVisitTime)}
                 tags={item.tags}
                 actions={itemActions(item)}
@@ -243,6 +250,16 @@ export const HomePage = () => {
           {allItems.length > visiblePages && <button className="mt-6 underline" onClick={() => setVisiblePages(n => n + 24)}>显示更多</button>}
         </>
       )}
+
+      <Modal isOpen={!!expanded} onClose={() => setExpanded(null)} title={expanded?.title ?? ''}>
+        {expanded?.subpages?.map(page => (
+          <a key={page.url} href={page.url} target="_blank" rel="noopener noreferrer" title={page.url}
+            className="flex items-center gap-3 py-3 px-2 rounded-lg hover:bg-gray-100 focus-visible:underline">
+            <span className="min-w-0 flex-1 break-all text-sm text-main">{page.title}</span>
+            <span className="shrink-0 text-xs text-secondary">{page.visitsInWindow} 天</span>
+          </a>
+        ))}
+      </Modal>
 
       <Modal isOpen={isBookmarkModalOpen} onClose={() => setIsBookmarkModalOpen(false)} title="添加书签">
 

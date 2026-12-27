@@ -1,4 +1,4 @@
-import { localInstructions, suggestionSchema } from './localModel';
+import { suggestLocal } from './localBookmarks';
 import { EnhancedBookmark } from '../types/bookmarks';
 import { sendMessage } from './llmService';
 import { extractJsonString, getLLMSettings } from '../lib/llmUtils';
@@ -109,8 +109,7 @@ export const organizeBookmarksBatch = async (
   const allTags = Array.from(new Set(existingTags.flatMap(bt => bt.tags)));
   const foldersStructure = getFoldersStructure(allBookmarks);
 
-  // 分批处理，每批20个
-  const batchSize = 20;
+  const batchSize = initialModel === 'local' ? 5 : 20;
   const batches: EnhancedBookmark[][] = [];
   
   for (let i = 0; i < rootBookmarks.length; i += batchSize) {
@@ -147,6 +146,21 @@ export const organizeBookmarksBatch = async (
       const userPrompt = getBookmarkOrganizeUserPrompt(batchData);
 
       if (selectedModel() !== initialModel) throw new Error('模型配置已变化，已停止整理，请重新生成建议。');
+      if (initialModel === 'local') {
+        const suggestions = await suggestLocal(batchData, {
+          folders: allBookmarks, prior: allTags, signal: abortSignal,
+          status: message => onProgress({ currentBatch, totalBatches: batches.length, processedCount,
+            totalCount: rootBookmarks.length, currentStatus: message }),
+        });
+        abortSignal?.throwIfAborted();
+        const plan = suggestions.map(({id, tags, originalTags, folderId}, index) => ({
+          bookmarkId: id, url: batchData[index].url, tags, originalTags,
+          newParentId: batch[index].parentId === folderId ? undefined : folderId,
+        }));
+        await onBatchOrganized(plan);
+        processedCount += batch.length;
+        continue;
+      }
       // 发送到LLM
       const result = await new Promise<OrganizeResult[]>((resolve, reject) => {
         let fullResponse = '';
@@ -180,7 +194,7 @@ export const organizeBookmarksBatch = async (
             }
           },
           abortSignal,
-          { stream: true, localSystem: localInstructions(allTags, JSON.stringify(foldersStructure), true), localSchema: suggestionSchema(true), localInput: JSON.stringify(batchData) }
+          { stream: true }
         );
       });
 

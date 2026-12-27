@@ -58,25 +58,120 @@ export function rankResults(query: string, bookmarks: Map<string, SearchResultIt
   }).sort((a, b) => b.score - a.score || b.time - a.time).map(hit => hit.item);
 }
 
-// Each query covers a separate local calendar day. lastVisitTime may refer to a later visit.
-export function frequentPages(days: chrome.history.HistoryItem[][], bookmarks: Map<string, SearchResultItem>) {
-  const counts = new Map<string, number>();
-  const latest = new Map<string, chrome.history.HistoryItem>();
-  for (const day of days) {
-    const seen = new Set<string>();
-    for (const item of day) {
-      const url = webUrl(item.url);
-      if (!url || seen.has(url)) continue;
-      seen.add(url);
-      counts.set(url, (counts.get(url) ?? 0) + 1);
-      if (!latest.has(url)) latest.set(url, item);
+// Only rewrite known equivalents. Unknown query strings and hash routes can identify content.
+export function recommendationUrl(raw: string) {
+  const u = new URL(raw);
+  if (u.origin === 'https://x.com' && u.pathname === '/' && !u.search && !u.hash) u.pathname = '/home';
+  if (u.pathname === '/' && ['https://www.bilibili.com', 'https://message.bilibili.com'].includes(u.origin)
+      && u.searchParams.has('spm_id_from')) u.searchParams.delete('spm_id_from');
+  return u.href;
+}
+
+export function destination(url: string, fallback: string) {
+  const { origin, pathname, hash } = new URL(url);
+  if (origin === 'https://message.bilibili.com' && pathname === '/') {
+    const labels: Record<string, string> = {
+      '': '消息首页', '#/love': '收到的赞', '#/whisper': '私信列表',
+      '#/reply': '回复我的', '#/at': '@ 我的', '#/system': '系统通知',
+    };
+    const label = labels[hash] || (hash.startsWith('#/whisper/mid') ? '私信会话 · ' + hash.slice(10) : hash.slice(1));
+    return { key: 'group:bilibili:messages', title: 'B 站消息中心', label };
+  }
+  if (origin === 'https://appstoreconnect.apple.com') {
+    const app = pathname.match(/^\/teams\/([^/]+)\/apps\/([^/]+)\/testflight(?:\/(.*))?$/);
+    if (app) {
+      const [, team, id, path = ''] = app;
+      const group = path.match(/^groups\/([^/]+)(\/settings)?$/);
+      const label = group ? (group[2] ? '测试组设置' : '测试组') + ' · ' + group[1].slice(0, 8)
+        : path === 'macos' ? 'macOS 版本' : path === 'assets' ? '测试资源' : path || 'TestFlight 首页';
+      return { key: 'group:testflight:' + team + '/' + id, title: 'TestFlight · ' + id, label };
+    }
+    if (/^\/business(?:\/|$)/.test(pathname)) {
+      const path = pathname.slice('/business/'.length);
+      return { key: 'group:apple:business', title: 'App Store Connect · 商务管理',
+        label: path.startsWith('atb/') ? '商务详情 · ' + path.slice(4, 12) : path || '商务首页' };
     }
   }
-  return Array.from(latest, ([url, item]) => {
-    const bookmark = bookmarks.get(url);
-    return { url, title: bookmark?.title || item.title || url,
-      lastVisitTime: item.lastVisitTime ?? 0, visitsInWindow: counts.get(url)!,
-      isBookmark: !!bookmark, tags: bookmark?.tags };
-  }).filter(item => item.isBookmark || item.visitsInWindow >= 2)
-    .sort((a, b) => b.visitsInWindow - a.visitsInWindow || b.lastVisitTime - a.lastVisitTime);
+  return { key: url, title: fallback, label: fallback };
+}
+
+type Activity = { days: Set<number>; lastVisitTime: number };
+function score({ days }: Activity) {
+  // Daily queries are newest first. A day a week ago counts half as much as today.
+  let total = 0;
+  for (const age of days) total += 2 ** (-age / 7);
+  return total;
+}
+function compareActivity(a: Activity, b: Activity) {
+  return score(b) - score(a) || b.lastVisitTime - a.lastVisitTime;
+}
+
+export function frequentPages(days: chrome.history.HistoryItem[][], bookmarks: Map<string, SearchResultItem>,
+  hidden: string[] = [], weights = new Map<string, number>()) {
+  const blocked = new Set(hidden.map(key => webUrl(key) ? recommendationUrl(key) : key));
+  const saved = new Map<string, SearchResultItem>();
+  for (const [url, bookmark] of bookmarks) {
+    const key = recommendationUrl(url);
+    if (!saved.has(key) || key === url) saved.set(key, bookmark);
+  }
+  type Page = Activity & { url: string; title: string; isBookmark: boolean; tags?: string[] };
+  const pages = new Map<string, Page>();
+  days.forEach((items, age) => {
+    for (const item of items) {
+      const raw = webUrl(item.url);
+      if (!raw) continue;
+      const url = recommendationUrl(raw);
+      if (blocked.has(url)) continue;
+      let page = pages.get(url);
+      if (!page) {
+        const bookmark = saved.get(url);
+        page = { url, title: bookmark?.title || item.title || url, tags: bookmark?.tags,
+          isBookmark: !!bookmark, days: new Set(), lastVisitTime: 0 };
+        pages.set(url, page);
+      }
+      page.days.add(age);
+      page.lastVisitTime = Math.max(page.lastVisitTime, item.lastVisitTime ?? 0);
+    }
+  });
+
+  const groups = new Map<string, Activity & { key: string; title: string; members: Page[] }>();
+  for (const page of pages.values()) {
+    if (!page.isBookmark && page.days.size < 2) continue;
+    const { key, title, label } = destination(page.url, page.title);
+    if (blocked.has(key)) continue;
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, title, days: new Set(), members: [], lastVisitTime: 0 };
+      groups.set(key, group);
+    }
+    group.members.push({ ...page, title: label });
+    page.days.forEach(day => group.days.add(day));
+    group.lastVisitTime = Math.max(group.lastVisitTime, page.lastVisitTime);
+  }
+
+  // Prefer two results per host in the first twelve, then backfill without losing links.
+  const slots = new Map<string, number>();
+  const priority = (group: Activity & { key: string }) => score(group) * (weights.get(group.key) ?? 1);
+  const ranked = [...groups.values()].sort((a, b) => priority(b) - priority(a) || b.lastVisitTime - a.lastVisitTime);
+  const first: typeof ranked = [], rest: typeof ranked = [];
+  for (const group of ranked) {
+    const host = new URL(group.members[0].url).host;
+    const count = slots.get(host) ?? 0;
+    if (first.length < 12 && count < 2) {
+      first.push(group);
+      slots.set(host, count + 1);
+    } else rest.push(group);
+  }
+  return first.concat(rest).map(group => {
+    const members = group.members.sort(compareActivity);
+    const main = members[0];
+    const singleSection = members.length === 1 && group.key !== main.url;
+    return { url: main.url, recommendationKey: group.key,
+      title: singleSection ? group.title + ' · ' + main.title : group.title,
+      lastVisitTime: group.lastVisitTime, visitsInWindow: group.days.size,
+      isBookmark: main.isBookmark, tags: main.tags,
+      subpages: members.length === 1 ? undefined : members.map(p => ({
+        url: p.url, title: p.title, visitsInWindow: p.days.size,
+      })) };
+  });
 }

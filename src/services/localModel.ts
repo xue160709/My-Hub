@@ -43,3 +43,20 @@ export function suggestionSchema(batch = false) {
   };
   return batch ? { type: 'array', items: suggestion } : suggestion;
 }
+
+export async function promptLocal(system: string, input: string, signal?: AbortSignal, schema?: object) {
+  signal?.throwIfAborted();
+  if (await modelState() !== 'available') throw new Error('本地模型尚未就绪，请在设置中下载或检测。');
+  signal?.throwIfAborted();
+  const session = await LanguageModel.create({
+    signal, initialPrompts: [{ role: 'system', content: system }],
+  });
+  try {
+    const result = await session.prompt(input, { signal, responseConstraint: schema });
+    signal?.throwIfAborted();
+    if (!result.trim()) throw new Error('本地模型返回空内容');
+    return result;
+  } finally {
+    session.destroy();
+  }
+}

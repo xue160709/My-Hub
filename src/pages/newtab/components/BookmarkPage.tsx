@@ -137,7 +137,7 @@ const EditModal: React.FC<{
     const [parentId, setParentId] = useState(item.parentId || '');
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
-    const { isGenerating, statusMessage, cancel, generate } = useBookmarkAI(tagInput.setTags);
+    const { isGenerating, originalTags, statusMessage, cancel, generate } = useBookmarkAI(tagInput.setTags);
 
     const handleSave = async () => {
         if (!title.trim() || !URL.canParse(url)) return setError('请填写标题和有效的网址。');
@@ -186,6 +186,10 @@ const EditModal: React.FC<{
                         )}
                     </div>
                     <TagInput {...tagInput} />
+                    {originalTags.length > 0 && <details className="mt-2 text-xs text-gray-600">
+                      <summary className="cursor-pointer">查看英文原词</summary>
+                      <p className="mt-1 break-words">{originalTags.join(' · ')}</p>
+                    </details>}
                     {statusMessage && (
                         <p className="mt-2 text-xs text-gray-600" role="status">{statusMessage}</p>
                     )}

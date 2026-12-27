@@ -18,7 +18,7 @@ export default function AddBookmarkForm({ initialUrl, initialTitle, onSuccess }:
   const [selectedFolder, setSelectedFolder] = useState('');
   const [saving, setSaving] = useState(false);
   const [createdUrl, setCreatedUrl] = useState('');
-  const { statusMessage, setStatusMessage, isGenerating, generate, cancel } = useBookmarkAI(tagInput.setTags, setSelectedFolder);
+  const { originalTags, statusMessage, setStatusMessage, isGenerating, generate, cancel } = useBookmarkAI(tagInput.setTags, setSelectedFolder);
 
   useEffect(() => {
     let active = true;
@@ -99,6 +99,10 @@ export default function AddBookmarkForm({ initialUrl, initialTitle, onSuccess }:
               </div>}
           </div>
           <TagInput {...tagInput} />
+          {originalTags.length > 0 && <details className="mt-2 text-xs text-gray-600">
+            <summary className="cursor-pointer">查看英文原词</summary>
+            <p className="mt-1 break-words">{originalTags.join(' · ')}</p>
+          </details>}
         </div>
       </fieldset>
       <p role="status" className="mt-3 text-sm text-gray-600">{statusMessage}</p>

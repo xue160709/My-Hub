@@ -11,6 +11,7 @@ export interface EnhancedBookmark extends chrome.bookmarks.BookmarkTreeNode {
 
 export interface BookmarkOrganization {
   bookmarkId: string;
+  originalTags?: string[];
   url?: string;
   newParentId?: string;
   tags?: string[];

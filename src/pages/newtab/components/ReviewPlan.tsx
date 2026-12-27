@@ -34,7 +34,7 @@ export function ReviewPlan({ plan, bookmarks, close, apply }: {
       {selected.size === plan.length ? '取消全选' : '全选'}
     </button>
     <div className="max-h-[45vh] overflow-auto divide-y divide-gray-200">
-      {plan.map(({bookmarkId, newParentId, tags, url}) => {
+      {plan.map(({bookmarkId, newParentId, tags, originalTags, url}) => {
         const node = nodes.get(bookmarkId);
         return <label key={bookmarkId} className="flex gap-3 items-start py-3">
           <input type="checkbox" className="mt-1" disabled={busy} checked={selected.has(bookmarkId)}
@@ -47,6 +47,7 @@ export function ReviewPlan({ plan, bookmarks, close, apply }: {
             <div className="truncate" title={url}>{node?.title || url}</div>
             {newParentId && <div>{nodes.get(node?.parentId || '')?.title} → {nodes.get(newParentId)?.title}</div>}
             {tags?.length ? <div className="break-words text-gray-600">+ {tags.join(' · ')}</div> : null}
+            {originalTags?.length ? <div className="text-xs break-words text-gray-500">原词 · {originalTags.join(' · ')}</div> : null}
           </div>
         </label>;
       })}

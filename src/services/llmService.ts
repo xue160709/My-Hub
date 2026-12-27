@@ -1,7 +1,7 @@
 import { getLLMSettings } from '../lib/llmUtils';
 import { runModel, type Message } from './modelApi';
 
-import { modelState } from './localModel';
+import { promptLocal } from './localModel';
 
 type SendMessageCallbacks = {
     onUpdate: (chunk: string) => void;
@@ -22,26 +22,13 @@ async function tryGeminiNano(
     abortSignal: AbortSignal | undefined,
     options: SendMessageOptions
 ) {
-    abortSignal?.throwIfAborted();
-    const state = await modelState();
-    if (state !== 'available') throw new Error('本地模型尚未就绪，请在设置中下载或检测。状态 ' + state);
-    const session = await LanguageModel.create({
-      signal: abortSignal,
-      initialPrompts: [{ role: 'system', content: options.localSystem ?? messages[0].content }],
-    });
-    try {
-      const input = options.localInput ?? messages[messages.length - 1].content;
-      const result = await session.prompt(input, { signal: abortSignal, responseConstraint: options.localSchema });
-      abortSignal?.throwIfAborted();
-      if (!result.trim()) throw new Error('本地模型返回空内容');
-      if (options.stream !== false) {
-        callbacks.onUpdate(result);
-        callbacks.onFinish();
-      } else {
-        callbacks.onFinish(result);
-      }
-    } finally {
-      session.destroy();
+    const result = await promptLocal(options.localSystem ?? messages[0].content,
+      options.localInput ?? messages[messages.length - 1].content, abortSignal, options.localSchema);
+    if (options.stream !== false) {
+      callbacks.onUpdate(result);
+      callbacks.onFinish();
+    } else {
+      callbacks.onFinish(result);
     }
 }
 

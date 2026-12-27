@@ -38,3 +38,54 @@ test('window import keeps distinct page state and excludes internal or invalid l
     'chrome://newtab', 'javascript:void(0)', '', 'https://user:pass@example.org/']),
     [url, url + '#a', url + '?p=1']);
 });
+
+const recommend = (days, hidden = [], saved = new Map()) =>
+  frequentPages(days.map(day => day.map(url => ({ ...page, url }))), saved, hidden);
+
+test('merge equivalent URLs before threshold and count overlapping dates once', () => {
+  const x = 'https://x.com/', home = x + 'home';
+  const b = 'https://www.bilibili.com/', tracked = b + '?spm_id_from=333.40164.0.0';
+  const result = recommend([[x, home, b], [home, tracked], [x]]);
+  assert.deepEqual(result.map(r => [r.url, r.visitsInWindow]), [[home, 3], [b, 2]]);
+  assert.equal(recommend([[x, home, b, tracked]]).length, 0);
+  assert.equal(recommend([[home, b], [home, b]], [x, tracked]).length, 0);
+  assert.deepEqual(recommend([[b]], [], new Map([[tracked, { title: '收藏', tags: ['视频'] }]]))[0].tags, ['视频']);
+});
+
+test('message sections retain deep links, union dates and hide together across primary changes', () => {
+  const base = 'https://message.bilibili.com/';
+  const love = base + '?spm_id_from=123#/love', chat = base + '#/whisper', thread = chat + '/mid42';
+  const [card] = recommend([[love, chat], [love, thread], [chat, thread]]);
+  assert.equal(card.visitsInWindow, 3);
+  assert.equal(card.url, base + '#/love');
+  assert.deepEqual(card.subpages.map(p => p.url), [card.url, chat, thread]);
+  assert.equal(recommend([[chat], [chat]], [card.recommendationKey]).length, 0);
+  assert.equal(recommend([[chat, love], [chat, love]], [love])[0].url, chat);
+});
+
+test('Apple sections keep teams and apps separate even with identical titles', () => {
+  const host = 'https://appstoreconnect.apple.com';
+  const root = host + '/teams/t/apps/1/testflight/';
+  const pages = ['macos', 'assets', 'groups/g/settings', 'groups/g'].map(path => root + path);
+  const business = [host + '/business', host + '/business/atb/id'];
+  const all = [...pages, ...business, root.replace('/1/', '/2/'), root.replace('/t/', '/z/')];
+  const result = recommend([all, all]);
+  assert.equal(result.length, 4);
+  assert.deepEqual(result[0].subpages.map(p => p.url), pages);
+  assert.deepEqual(result[1].subpages.map(p => p.url), business);
+  assert.ok(result.every(r => r.visitsInWindow === 2));
+});
+
+test('keep meaningful query, fragment, port and project distinctions; diversify without dropping results', () => {
+  const urls = ['https://example.org/?p=1', 'https://example.org/?p=2', 'https://example.org/#route',
+    'http://localhost:3000/', 'http://localhost:3001/', 'https://github.com/a/b', 'https://github.com/a/c'];
+  const result = recommend([urls, urls]).map(r => r.url);
+  assert.deepEqual(new Set(result), new Set(urls));
+  assert.equal(result[2], urls[3]);
+});
+
+test('recent habits can outrank three stale visits without changing displayed counts', () => {
+  const old = 'https://old.test/';
+  const result = recommend([[url], [url], ...Array(9).fill([]), [old], [old], [old]]);
+  assert.deepEqual(result.map(r => [r.url, r.visitsInWindow]), [[url, 2], [old, 3]]);
+});

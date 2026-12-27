@@ -1,5 +1,4 @@
-import { destination, recommendationUrl, webUrl } from './home';
-import type { SearchResultItem } from '../types/search';
+import { destination, hasRecentReturns, recommendationUrl, webUrl } from './home';
 
 export const LOOKBACK = 30;
 const MINUTE = 60_000;
@@ -160,9 +159,14 @@ export function analyzeVisits(records: { item: chrome.history.HistoryItem; detai
     const url = recommendationUrl(raw);
     const site = siteOf(url);
     const { key } = destination(url, '');
+    // A tab can navigate back to itself for days. Resolve references before
+    // slicing by hour: the preceding event may be outside today's window.
+    const ids = new Set(details.map(d => d.visitId));
     for (const detail of details) {
       const time = detail.visitTime;
       if (!time || detail.isLocal === false || ['auto_subframe', 'manual_subframe'].includes(detail.transition)) continue;
+      if (detail.referringVisitId && detail.referringVisitId !== '0' && ids.has(detail.referringVisitId)
+        && (detail.transition === 'link' || detail.transition === 'reload')) continue;
       const age = windows.findIndex(w => time >= w.startTime && time < w.endTime);
       if (age >= 0) visits.push({ item, url, key, site, age, time, detail });
     }
@@ -181,13 +185,12 @@ export function analyzeVisits(records: { item: chrome.history.HistoryItem; detai
   return { days, weights: destinationWeights(clean, otherTimes), filtered: excluded.size };
 }
 
-// Bound extension API traffic. Only repeated destinations and bookmarks need
+// Bound extension API traffic. Only repeated destinations need
 // detailed history. A prolific host must not crowd out the rest of the shortlist.
-export async function readBehavior(now: Date, bookmarks: Map<string, SearchResultItem>, active: () => boolean) {
+export async function readBehavior(now: Date, active: () => boolean) {
   const { windows } = timeWindows(now);
   let partial = false;
   const hits = new Map<string, { days: Set<number>; urls: Map<string, chrome.history.HistoryItem> }>();
-  const saved = new Set([...bookmarks.keys()].map(recommendationUrl));
   const records: { item: chrome.history.HistoryItem; details: Detail[] }[] = [];
   const batch = async <T>(items: T[], fn: (item: T, index: number) => Promise<void>) => {
     let cursor = 0;
@@ -210,8 +213,12 @@ export async function readBehavior(now: Date, bookmarks: Map<string, SearchResul
       hit.urls.set(raw, item);
     }
   });
-  const candidates = [...hits].filter(([key, hit]) => hit.days.size >= 2 || saved.has(key))
-    .sort((a, b) => b[1].days.size - a[1].days.size || Math.min(...a[1].days) - Math.min(...b[1].days)
+  const eligible = new Set([...hits].filter(([, hit]) => hasRecentReturns(hit.days)).map(([key]) => key));
+  const candidates = [...hits].filter(([, hit]) => hit.days.size >= 2)
+    // Keep older traffic for automation and navigation analysis, but give
+    // plausible recommendations first access to the limited detail budget.
+    .sort((a, b) => Number(eligible.has(b[0])) - Number(eligible.has(a[0]))
+      || b[1].days.size - a[1].days.size || Math.min(...a[1].days) - Math.min(...b[1].days)
       || a[0].localeCompare(b[0]));
   const selected = [...by(candidates, ([key]) => siteOf(key)).values()]
     .flatMap(group => group.slice(0, 40).map((entry, rank) => ({ entry, rank })))

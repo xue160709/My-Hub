@@ -23,9 +23,9 @@ test('30 calendar windows exclude future, other devices, subframes and other hou
   assert.equal(windows.length, 30);
   assert.equal(new Date(windows[1].startTime).getHours(), 20);
   const r = analyze(row(home, [visit(0, 5401), visit(1, 10800), visit(2, 1, { isLocal: false }),
-    visit(3, 1, { transition: 'auto_subframe' }), visit(4, 1), visit(5, 1)]));
+    visit(3, 1, { transition: 'auto_subframe' }), visit(1, 1), visit(2, 1)]));
   assert.equal(cards(r)[0].visitsInWindow, 2);
-  assert.equal(cards(r)[0].lastVisitTime, visit(4, 1).visitTime);
+  assert.equal(cards(r)[0].lastVisitTime, visit(1, 1).visitTime);
 });
 
 test('repeated rapid arrivals boost the message group, without altering day counts', () => {
@@ -71,7 +71,7 @@ test('scheduled rotations and high-speed bursts disappear, including their trans
   assert.equal(analyze(row(home, Array.from({ length: 30 }, (_, i) => visit(0, 1 + i / 10)))).filtered, 30);
 });
 
-test('detail failures never reintroduce unchecked traffic and single-day bookmarks remain eligible', async t => {
+test('detail failures never reintroduce unchecked traffic and single-day bookmarks skip detail lookup', async t => {
   const saved = 'https://example.org/';
   const calls = [];
   globalThis.chrome = { history: {
@@ -84,14 +84,23 @@ test('detail failures never reintroduce unchecked traffic and single-day bookmar
   } };
   t.after(() => { delete globalThis.chrome; });
   const bookmarks = new Map([[saved, { url: saved, title: '收藏' }]]);
-  const r = await readBehavior(now, bookmarks, () => true);
+  const r = await readBehavior(now, () => true);
   assert.equal(r.partial, true);
-  assert.equal(calls.length, 2);
-  assert.deepEqual(frequentPages(r.days, bookmarks).map(x => x.url), [saved]);
+  assert.deepEqual(calls, [home]);
+  assert.deepEqual(frequentPages(r.days, bookmarks).map(x => x.url), []);
 });
 
 test('known intervening articles block timestamp-only inference', () => {
   const records = [row(home, days.map(d => visit(d, 1))), row(inbox, days.map(d => visit(d, 10)))];
   const other = new Map([['bilibili.com', days.map(d => visit(d, 5).visitTime)]]);
   assert.equal(analyzeVisits(records, windows, other).weights.size, 0);
+});
+
+test('a self-linked tab across days is not a return, but an explicit visit is', () => {
+  const outside = visit(2, 12000);
+  const link = visit(1, 1, { referringVisitId: outside.visitId });
+  const reload = visit(0, 1, { referringVisitId: link.visitId, transition: 'reload' });
+  assert.equal(cards(analyze(row(home, [reload, link, outside]))).length, 0);
+  const typed = { ...reload, transition: 'typed' };
+  assert.equal(cards(analyze(row(home, [typed, link, outside, visit(1, 60)])))[0].visitsInWindow, 2);
 });

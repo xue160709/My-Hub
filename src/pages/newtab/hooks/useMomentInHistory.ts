@@ -33,13 +33,13 @@ export function useMomentInHistory(hidden: string[]) {
   useEffect(() => {
     let active = true;
     if (!ready) return;
-    readBehavior(now, bookmarks, () => active).then(result => {
+    readBehavior(now, () => active).then(result => {
       if (active) setBehavior(result);
     }).catch(() => {
       if (active) setWarning('历史记录暂时无法加载。');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [ready, now, bookmarks]);
+  }, [ready, now, revision]);
 
   const recommendations = useMemo(() => frequentPages(behavior?.days ?? [], bookmarks, hidden, behavior?.weights),
     [behavior, bookmarks, hidden]);

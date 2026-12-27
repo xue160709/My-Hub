@@ -225,7 +225,7 @@ export const HomePage = () => {
               <h2 className="text-xl font-bold text-main">此时常看</h2>
             </div>
             <p className="text-secondary ml-7">
-              根据过去 30 天同时段的访问习惯和浏览顺序推荐
+              推荐最近几天常用或近 30 天定期回访的网页
               <span className="inline-block ml-1 tabular-nums">{timeRange}</span>
             </p>
           </div>

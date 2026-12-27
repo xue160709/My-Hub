@@ -61,6 +61,7 @@ export function rankResults(query: string, bookmarks: Map<string, SearchResultIt
 // Only rewrite known equivalents. Unknown query strings and hash routes can identify content.
 export function recommendationUrl(raw: string) {
   const u = new URL(raw);
+  if (u.href === 'https://twitter.com/') return 'https://x.com/home';
   if (u.origin === 'https://x.com' && u.pathname === '/' && !u.search && !u.hash) u.pathname = '/home';
   if (u.pathname === '/' && ['https://www.bilibili.com', 'https://message.bilibili.com'].includes(u.origin)
       && u.searchParams.has('spm_id_from')) u.searchParams.delete('spm_id_from');
@@ -96,10 +97,27 @@ export function destination(url: string, fallback: string) {
 }
 
 type Activity = { days: Set<number>; lastVisitTime: number };
+// Ages are local calendar days, with today at zero. A short project expires
+// quickly. Slower routines need two separated returns, anchored at the latest
+// visit, so an isolated visit cannot revive a long-expired burst.
+export function hasRecentReturns(days: Set<number>) {
+  const ages = [...days].sort((a, b) => a - b);
+  if (ages.length < 2 || ages[0] > 7) return false;
+  if (ages[1] <= 3) return true;
+  return ages.some(middle => {
+    const gap = middle - ages[0];
+    if (gap < 3 || gap > 14) return false;
+    return ages.some(older => {
+      const previous = older - middle;
+      return previous >= 3 && previous <= 14 && Math.max(gap, previous) <= 2 * Math.min(gap, previous);
+    });
+  });
+}
+
 function score({ days }: Activity) {
-  // Daily queries are newest first. A day a week ago counts half as much as today.
+  // Daily queries are newest first. Halve the weight every four days.
   let total = 0;
-  for (const age of days) total += 2 ** (-age / 7);
+  for (const age of days) total += 2 ** (-age / 4);
   return total;
 }
 function compareActivity(a: Activity, b: Activity) {
@@ -136,7 +154,7 @@ export function frequentPages(days: chrome.history.HistoryItem[][], bookmarks: M
 
   const groups = new Map<string, Activity & { key: string; title: string; members: Page[] }>();
   for (const page of pages.values()) {
-    if (!page.isBookmark && page.days.size < 2) continue;
+    if (!hasRecentReturns(page.days)) continue;
     const { key, title, label } = destination(page.url, page.title);
     if (blocked.has(key)) continue;
     let group = groups.get(key);

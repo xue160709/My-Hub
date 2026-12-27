@@ -30,7 +30,7 @@ test('match across title and tags, and rank exact title ahead of frequent partia
 test('count distinct daily queries even when lastVisitTime is identical', () => {
   assert.equal(frequentPages([[page, page]], new Map()).length, 0);
   assert.equal(frequentPages([[page, page], [page]], new Map())[0].visitsInWindow, 2);
-  assert.equal(frequentPages([[page]], bookmarks)[0].visitsInWindow, 1);
+  assert.equal(frequentPages([[page]], bookmarks).length, 0);
 });
 
 test('window import keeps distinct page state and excludes internal or invalid links', () => {
@@ -45,11 +45,11 @@ const recommend = (days, hidden = [], saved = new Map()) =>
 test('merge equivalent URLs before threshold and count overlapping dates once', () => {
   const x = 'https://x.com/', home = x + 'home';
   const b = 'https://www.bilibili.com/', tracked = b + '?spm_id_from=333.40164.0.0';
-  const result = recommend([[x, home, b], [home, tracked], [x]]);
+  const result = recommend([[x, home, b], [home, tracked], ['https://twitter.com/']]);
   assert.deepEqual(result.map(r => [r.url, r.visitsInWindow]), [[home, 3], [b, 2]]);
   assert.equal(recommend([[x, home, b, tracked]]).length, 0);
   assert.equal(recommend([[home, b], [home, b]], [x, tracked]).length, 0);
-  assert.deepEqual(recommend([[b]], [], new Map([[tracked, { title: '收藏', tags: ['视频'] }]]))[0].tags, ['视频']);
+  assert.deepEqual(recommend([[b], [b]], [], new Map([[tracked, { title: '收藏', tags: ['视频'] }]]))[0].tags, ['视频']);
 });
 
 test('message sections retain deep links, union dates and hide together across primary changes', () => {
@@ -84,8 +84,28 @@ test('keep meaningful query, fragment, port and project distinctions; diversify 
   assert.equal(result[2], urls[3]);
 });
 
-test('recent habits can outrank three stale visits without changing displayed counts', () => {
+test('stale bursts disappear even with empty slots', () => {
   const old = 'https://old.test/';
   const result = recommend([[url], [url], ...Array(9).fill([]), [old], [old], [old]]);
-  assert.deepEqual(result.map(r => [r.url, r.visitsInWindow]), [[url, 2], [old, 3]]);
+  assert.deepEqual(result.map(r => [r.url, r.visitsInWindow]), [[url, 2]]);
+});
+
+test('recent use expires quickly unless spaced returns support a slower routine', () => {
+  const shown = ages => frequentPages(Array.from({ length: 30 }, (_, age) =>
+    ages.includes(age) ? [page] : []), bookmarks, [], new Map([[url, 2]])).length > 0;
+  for (const ages of [[0], [12, 13], [4, 5, 6], [0, 18, 19, 20], [8, 15, 22], [0, 4, 18]]) {
+    assert.equal(shown(ages), false, String(ages));
+  }
+  for (const ages of [[0, 3], [1, 2], [7, 14, 21], [2, 12, 22], [3, 14, 25], [1, 15, 29], [2, 3, 4, 7, 10]]) {
+    assert.equal(shown(ages), true, String(ages));
+  }
+});
+
+test('an expired deep link cannot become the primary page of a current group', () => {
+  const base = 'https://message.bilibili.com/';
+  const chat = base + '#/whisper', old = base + '#/love';
+  const [card] = recommend([[chat], [chat], [], [], [old], [old], [old]]);
+  assert.equal(card.url, chat);
+  assert.equal(card.visitsInWindow, 2);
+  assert.equal(card.subpages, undefined);
 });

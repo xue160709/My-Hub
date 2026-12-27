@@ -23,7 +23,16 @@ async function main() {
       await chrome.history.addUrl({ url });
     });
     await live.reload();
-    await live.getByRole('heading', { name: '独立历史样本' }).waitFor({ timeout: 5000 });
+    // One visit is searchable, but no longer qualifies for 此时常看.
+    await live.getByText(/暂无常看网页/).waitFor({ timeout: 5000 });
+    assert.equal(await live.locator('.card').count(), 0);
+    await live.getByRole('textbox').fill('one-off');
+    const sample = live.locator('.card').filter({ hasText: '独立历史样本' });
+    await sample.waitFor({ timeout: 5000 });
+    await sample.dragTo(live.getByRole('button', { name: '工作', exact: true }));
+    await live.getByRole('button', { name: '工作', exact: true }).click();
+    await sample.waitFor({ timeout: 5000 });
+    await live.getByRole('button', { name: '总览' }).click();
     await live.close();
     const page = await ctx.newPage();
     page.setDefaultTimeout(5000);
@@ -65,6 +74,17 @@ async function main() {
     assert.equal(await page.locator('.card').count(), 5);
     assert.match(await page.locator('.card').first().innerText(), /B 站消息中心/);
     assert.equal(await page.getByText('自动刷新').count(), 0);
+    const rest = page.getByRole('button', { name: '休息', exact: true });
+    const group = page.locator('.card').filter({ has: messages });
+    const start = await group.boundingBox();
+    const end = await rest.boundingBox();
+    await page.mouse.move(start.x + 45, start.y + 35);
+    await page.mouse.down();
+    await page.mouse.move(end.x + 40, end.y + 20, { steps: 12 });
+    await page.getByText('松开，放入「休息」').waitFor();
+    if (process.env.SPACE_SHOTS) await page.screenshot({ path: path.join(process.env.SPACE_SHOTS, 'drag.png') });
+    await page.mouse.up();
+    await group.getByText('休息', { exact: true }).waitFor();
     await messages.click();
     const links = page.locator('dialog a');
     assert.equal(await links.count(), 3);
@@ -80,6 +100,16 @@ async function main() {
     await page.reload();
     await page.getByText('主页 / X').waitFor();
     assert.equal(await page.locator('.card').count(), 4);
+    // A dismissed recommendation stays available in its explicit space with its original links.
+    await rest.click();
+    await page.reload();
+    await messages.click();
+    assert.equal(await links.count(), 3);
+    assert.equal(await links.last().getAttribute('href'), 'https://message.bilibili.com/#/whisper/mid42');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: '更多操作 · B 站消息中心' }).click();
+    await page.getByRole('button', { name: '移出空间' }).click();
+    await page.getByText('「休息」里还没有卡片').waitFor();
     console.log('Passed: real history API, 13 URLs → 5 cards, polling excluded, destination first, deep links and dismissal.');
   } finally {
     await ctx.close();

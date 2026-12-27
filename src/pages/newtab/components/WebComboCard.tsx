@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
 import { uniqueLinks } from '../../../lib/home';
 import { WebCombo } from '../types';
+import type { CardSpaceControls } from '../hooks/useSpaces';
 import { ItemCard } from './ItemCard';
 
 interface WebComboCardProps {
+  space: CardSpaceControls;
   combo: WebCombo;
   onEdit: (combo: WebCombo) => void;
   onDelete: (id: string) => void;
 }
 
-const WebComboCard: React.FC<WebComboCardProps> = ({ combo, onEdit, onDelete }) => {
+const WebComboCard: React.FC<WebComboCardProps> = ({ combo, onEdit, onDelete, space }) => {
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
   const links = uniqueLinks(combo.urls);
@@ -41,6 +43,7 @@ const WebComboCard: React.FC<WebComboCardProps> = ({ combo, onEdit, onDelete }) 
   return (
     <div>
         <ItemCard
+            space={space}
             href="#"
             onOpen={handleCardClick}
             title={combo.title}

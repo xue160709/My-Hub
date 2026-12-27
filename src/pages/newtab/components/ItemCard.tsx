@@ -1,5 +1,7 @@
 import { useDismissMenu } from '../../../hooks/useDismissMenu';
 import { Icon } from '../../../components/Icon';
+import { spaces, viewNames } from '../../../lib/spaces';
+import type { CardSpaceControls } from '../hooks/useSpaces';
 import React, { useState, useRef } from 'react';
 
 
@@ -11,6 +13,7 @@ interface Action {
 
 interface ItemCardProps {
   // 核心数据
+  space?: CardSpaceControls;
   href: string;
   title: string;
   hostname: string;
@@ -37,6 +40,7 @@ interface ItemCardProps {
 }
 
 export const ItemCard: React.FC<ItemCardProps> = ({
+  space,
   href,
   title,
   hostname,
@@ -96,7 +100,17 @@ export const ItemCard: React.FC<ItemCardProps> = ({
     metadataElements.push(<span key="device">{device}</span>);
   }
 
-  const actionMenu = !isMultiSelectMode && !!actions?.length && (
+  const menu = [...(actions ?? [])];
+  if (space) {
+    for (const next of spaces) {
+      if (space.placed !== next) menu.push({
+        label: (space.placed ? '移至' : '加入') + viewNames[next],
+        icon: next, onClick: () => space.onMove(next),
+      });
+    }
+    if (space.placed) menu.push({ label: '移出空间', icon: 'remove', onClick: () => space.onMove() });
+  }
+  const actionMenu = !isMultiSelectMode && !!menu.length && (
     <div ref={dropdownRef} className="absolute top-2 right-2">
       <button
         aria-expanded={showActions}
@@ -112,11 +126,12 @@ export const ItemCard: React.FC<ItemCardProps> = ({
       {showActions && (
         <div className="absolute right-0 mt-1 w-44 bg-white rounded-xl shadow-lg z-20 border border-gray-200">
           <div className="py-1">
-            {actions.map(action => (
+            {menu.map(action => (
               <button
                 key={action.label}
                 onClick={e => {
                   e.stopPropagation();
+                  if (space && e.detail === 0) dropdownRef.current?.querySelector('button')?.focus();
                   action.onClick();
                   setShowActions(false);
                 }}
@@ -134,6 +149,13 @@ export const ItemCard: React.FC<ItemCardProps> = ({
 
   return (
     <div
+      draggable={space ? true : undefined}
+      onDragStart={space && (event => {
+        if ((event.target as Element).closest('button')) return event.preventDefault();
+        setShowActions(false);
+        space.onDragStart(event);
+      })}
+      onDragEnd={space?.onDragEnd}
       onClick={handleWrapperClick}
       className={`card relative flex flex-col p-4 no-underline group transition-all duration-200 min-h-[120px] cursor-pointer ${isSelected ? 'selected' : ''}`}
       tabIndex={isMultiSelectMode ? -1 : 0}
@@ -153,7 +175,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({
       {/* -- Header -- */}
       <div className={`flex items-start pr-6 ${isMultiSelectMode ? 'pl-8' : ''}`}>
         {icon && icon !== failedIcon
-          ? <img alt="" loading="lazy" onError={() => setFailedIcon(icon)} className="w-6 h-6 mr-3 mt-1 shrink-0" src={icon} />
+          ? <img alt="" draggable={space ? false : undefined} loading="lazy" onError={() => setFailedIcon(icon)} className="w-6 h-6 mr-3 mt-1 shrink-0" src={icon} />
           : <span aria-hidden="true" className="w-6 h-6 mr-3 mt-1 shrink-0 rounded-md grid place-items-center bg-slate-100 text-slate-600 font-semibold">
               {Array.from(hostname.replace(/^www\./, '') || title)[0]?.toUpperCase() || '·'}
             </span>}
@@ -179,8 +201,9 @@ export const ItemCard: React.FC<ItemCardProps> = ({
       )}
 
       {/* -- Footer (Metadata) -- */}
-      {metadataElements.length > 0 && (
+      {(metadataElements.length > 0 || space?.label || !!pageCount) && (
         <div className={`flex items-center flex-wrap gap-y-1 text-xs text-secondary mt-auto pt-3 ${isMultiSelectMode ? 'pl-8' : ''}`}>
+          {space?.label && <span className="space-label" data-space={space.label}>{viewNames[space.label]}</span>}
           {metadataElements.reduce<React.ReactNode[]>((acc, el, i) => {
             if (i > 0) {
               acc.push(<span key={`sep-${el.key}`} className="mx-1.5">·</span>);

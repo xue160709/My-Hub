@@ -1,6 +1,10 @@
 import React from 'react';
 
 const paths: Record<string, string> = {
+  overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  work: 'M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M4 6h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM2 11q10 4 20 0M12 12v3',
+  rest: 'M3 9h14v5a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6zM17 10h2a3 3 0 0 1 0 6h-2M6 3v2m4-2v2m4-2v2',
+  remove: 'M5 12h14',
   home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',
   bookmark: 'M6 3h12v18l-6-4-6 4z',
   history: 'M3 4v6h6 M3.5 10a9 9 0 1 1 1 7 M12 7v5l3 2',

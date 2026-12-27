@@ -1,5 +1,8 @@
 import { useDismissMenu } from '../../../hooks/useDismissMenu';
 import { Icon } from '../../../components/Icon';
+import { SpaceBar } from './SpaceBar';
+import { useSpaces } from '../hooks/useSpaces';
+import { cardKey, pageCard, viewNames, type HomeView, type SavedPage } from '../../../lib/spaces';
 import { useMomentInHistory } from '../hooks/useMomentInHistory';
 import { recommendationUrl, uniqueLinks } from '../../../lib/home';
 
@@ -26,12 +29,12 @@ export const HomePage = () => {
     return stored ? JSON.parse(stored) : [];
   });
   const { recommendations, timeRange, bookmarks, refresh, warning, loading } = useMomentInHistory(noMoreDisplayed);
-  const [expanded, setExpanded] = useState<RecommendationItem | null>(null);
+  const [expanded, setExpanded] = useState<RecommendationItem | SavedPage | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const { results: searchResults, loading: searchLoading, failed, limited } = useGlobalSearch(searchTerm, bookmarks);
 
   const [isBookmarkModalOpen, setIsBookmarkModalOpen] = useState(false);
-  const [itemToAddBookmark, setItemToAddBookmark] = useState<RecommendationItem | SearchResultItem | null>(null);
+  const [itemToAddBookmark, setItemToAddBookmark] = useState<SavedPage | null>(null);
   const [clipboardItems, setClipboardItems] = useState<RecommendationItem[]>([]);
 
   // Web Combo state
@@ -39,6 +42,14 @@ export const HomePage = () => {
     const stored = localStorage.getItem('webCombos');
     return stored ? JSON.parse(stored) : [];
   });
+  const spaceModel = useSpaces(webCombos);
+  const homeRef = useRef<HTMLDivElement>(null);
+  const selectView = (view: HomeView) => {
+    setSearchTerm('');
+    setClipboardMessage('');
+    spaceModel.select(view);
+    homeRef.current?.scrollIntoView({ block: 'start' });
+  };
   const [isComboModalOpen, setIsComboModalOpen] = useState(false);
   const [editingCombo, setEditingCombo] = useState<WebCombo | null>(null);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -47,7 +58,7 @@ export const HomePage = () => {
 
   const readLinks = async () => {
     setShowMoreMenu(false);
-    setSearchTerm('');
+    selectView('overview');
     try {
       const text = await navigator.clipboard.readText();
       const links = uniqueLinks(text.match(/https?:\/\/[^\s<>"']+/gi) ?? []);
@@ -79,7 +90,7 @@ export const HomePage = () => {
     localStorage.setItem('noMoreDisplayed', JSON.stringify(updatedList));
   };
 
-  const handleOpenBookmarkModal = (item: RecommendationItem | SearchResultItem) => {
+  const handleOpenBookmarkModal = (item: SavedPage) => {
     setItemToAddBookmark(item);
     setIsBookmarkModalOpen(true);
   };
@@ -89,6 +100,7 @@ export const HomePage = () => {
       saveCombos(webCombos.map(c => c.id === comboData.id ? { ...c, ...comboData } : c));
     } else { // Creating new combo
       saveCombos([...webCombos, { ...comboData, id: uuidv4() }]);
+      selectView('overview');
     }
     setIsComboModalOpen(false);
     setEditingCombo(null);
@@ -97,6 +109,7 @@ export const HomePage = () => {
   const handleDeleteCombo = (id: string) => {
     if (window.confirm("确定删除这个网页组合吗？")) {
         saveCombos(webCombos.filter(c => c.id !== id));
+        spaceModel.forgetCombo(id);
     }
   };
 
@@ -111,10 +124,10 @@ export const HomePage = () => {
     setIsComboModalOpen(true);
   };
 
-  const itemActions = (item: RecommendationItem | SearchResultItem) => {
+  const itemActions = (item: RecommendationItem | SearchResultItem | SavedPage) => {
     const actions = [];
     
-    const isBookmark = 'type' in item ? item.type === 'bookmark' : item.isBookmark;
+    const isBookmark = 'type' in item ? item.type === 'bookmark' : 'isBookmark' in item && item.isBookmark;
 
     if (!isBookmark && !bookmarks.has(item.url)) {
       actions.push({
@@ -125,7 +138,7 @@ export const HomePage = () => {
       });
     }
     
-    if (!searchTerm.trim()) actions.push({
+    if (!searchTerm.trim() && spaceModel.view === 'overview') actions.push({
       label: '不再推荐',
       icon: 'visibility_off',
       onClick: () => handleAddToNoMoreDisplayed(('recommendationKey' in item && item.recommendationKey) || item.url),
@@ -141,8 +154,14 @@ export const HomePage = () => {
     ...recommendations.filter(item => !clipboardKeys.has(item.url)),
   ];
 
+  const spaceCards = spaceModel.view === 'overview' ? [] : spaceModel.cards[spaceModel.view];
+  const comboCard = (combo: WebCombo) => (
+    <WebComboCard key={combo.id} combo={combo} space={spaceModel.controls({ comboId: combo.id }, spaceModel.view === 'overview')}
+      onEdit={handleOpenEditComboModal} onDelete={handleDeleteCombo} />
+  );
+
   return (
-    <div className="hub-home relative">
+    <div className="hub-home relative" ref={homeRef}>
       <div className="hub-toolbar">
           <div className="flex-1 min-w-48">
             <UnifiedSearchBar
@@ -173,6 +192,7 @@ export const HomePage = () => {
           </div>
       </div>
 
+      <SpaceBar model={spaceModel} searching={!!searchTerm.trim()} onSelect={selectView} />
       <div role="status">{warning || clipboardMessage}</div>
       {searchTerm.trim() ? (
         <div className="mt-6">
@@ -184,6 +204,7 @@ export const HomePage = () => {
             {searchResults.slice(0, limit).map(item => (
               <ItemCard
                 key={item.url}
+                space={spaceModel.controls(pageCard(item))}
                 href={item.url}
                 title={item.title}
                 hostname={item.url ? new URL(item.url).hostname : ''}
@@ -197,26 +218,41 @@ export const HomePage = () => {
           </div>
           {searchResults.length > limit && <button className="mt-6 underline" onClick={() => setLimit(n => n + 48)}>显示更多</button>}
         </div>
+      ) : spaceModel.view !== 'overview' ? (
+        spaceCards.length ? (
+          <div className="hub-grid space-grid">
+            {spaceCards.map(card => {
+              if ('comboId' in card) {
+                const combo = webCombos.find(combo => combo.id === card.comboId);
+                return combo && comboCard(combo);
+              }
+              const bookmark = bookmarks.get(card.url);
+              return (
+                <ItemCard key={cardKey(card)} space={spaceModel.controls(card, false)}
+                  href={card.url} title={bookmark && !card.subpages ? bookmark.title : card.title}
+                  hostname={new URL(card.url).hostname} tags={bookmark?.tags}
+                  pageCount={card.subpages?.length} onShowPages={() => setExpanded(card)}
+                  actions={itemActions(card)} />
+              );
+            })}
+          </div>
+        ) : (
+          <div className="space-empty">
+            <Icon name={spaceModel.view} size={30} />
+            <h2>「{viewNames[spaceModel.view]}」里还没有卡片</h2>
+            <p>从总览或搜索结果中，把卡片拖到上方的「{viewNames[spaceModel.view]}」。</p>
+            <button onClick={() => selectView('overview')}>去总览挑选</button>
+          </div>
+        )
       ) : (
         <>
           {webCombos.length > 0 && (
             <div className="mb-5">
-                <div className="mb-5">
-                    <div className="flex items-center mb-2">
-                      <Icon name="collections_bookmark" className="mr-2" />
-                      <h2 className="text-xl font-bold text-main">网页组合</h2>
-                    </div>
-                </div>
-                <div className="hub-grid">
-                    {webCombos.map(combo => (
-                        <WebComboCard
-                            key={combo.id}
-                            combo={combo}
-                            onEdit={handleOpenEditComboModal}
-                            onDelete={handleDeleteCombo}
-                        />
-                    ))}
-                </div>
+              <div className="flex items-center mb-5">
+                <Icon name="collections_bookmark" className="mr-2" />
+                <h2 className="text-xl font-bold text-main">网页组合</h2>
+              </div>
+              <div className="hub-grid">{webCombos.map(comboCard)}</div>
             </div>
           )}
           <div className="mb-5">
@@ -234,6 +270,7 @@ export const HomePage = () => {
             {allItems.slice(0, visiblePages).map(item => (
               <ItemCard
                 key={item.url}
+                space={spaceModel.controls(pageCard(item))}
                 href={item.url}
                 title={item.title}
                 hostname={new URL(item.url).hostname}
@@ -256,7 +293,7 @@ export const HomePage = () => {
           <a key={page.url} href={page.url} target="_blank" rel="noopener noreferrer" title={page.url}
             className="flex items-center gap-3 py-3 px-2 rounded-lg hover:bg-gray-100 focus-visible:underline">
             <span className="min-w-0 flex-1 break-all text-sm text-main">{page.title}</span>
-            <span className="shrink-0 text-xs text-secondary">{page.visitsInWindow} 天</span>
+            {'visitsInWindow' in page && <span className="shrink-0 text-xs text-secondary">{page.visitsInWindow} 天</span>}
           </a>
         ))}
       </Modal>

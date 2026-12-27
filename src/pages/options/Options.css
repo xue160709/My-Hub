@@ -1,8 +1,5 @@
-.container {
-  width: 100%;
-  height: 50vh;
-  font-size: 2rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.options-page {
+  width: min(100%, 900px);
+  padding: clamp(16px, 4vw, 36px);
+  margin: 0 auto;
 }

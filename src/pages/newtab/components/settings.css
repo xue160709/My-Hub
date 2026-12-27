@@ -1,0 +1,89 @@
+.settings-layout {
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  gap: 1.5rem;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.settings-layout nav { border-right: 1px solid #e5e7eb; padding-right: 1rem; }
+.settings-layout nav button {
+  display: block;
+  color: #575b64;
+  padding: 10px 16px;
+  border-radius: 12px;
+  text-align: left;
+  width: 100%;
+  margin-bottom: .5rem;
+}
+.settings-layout nav button:hover { background: #f4f5f6; }
+.settings-layout nav button[aria-pressed=true] { background: #17191b; color: white; }
+.settings-panel { min-width: 0; }
+.scope-pill { color: #41546c; background: #eff3f8; border-radius: 999px; padding: 4px 12px; font-size: 12px; flex-shrink: 0; }
+.model-fields { min-width: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 12px; }
+.model-fields .full { grid-column: 1 / -1; }
+.model-fields .field { display: grid; gap: 6px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.model-fields .field > .field-label { align-self: end; }
+.field-label { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.model-fields label { font-weight: 500; }
+.model-fields select, .model-fields input:not([type=checkbox]) {
+  border: 1px solid #d8dce2;
+  border-radius: 10px;
+  background: white;
+  color: #17191b;
+  font: inherit;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 11px;
+  text-overflow: ellipsis;
+}
+.model-fields select:disabled { background: #f6f7f9; opacity: 1; }
+.model-fields .check { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: #454b54; font-weight: normal; }
+.model-settings input[type=checkbox] { accent-color: #15171b; width: 16px; height: 16px; flex-shrink: 0; }
+.text-link { color: #235c9d; font-size: 13px; }
+.text-link:hover { text-decoration: underline; }
+.endpoint-preview, .model-help { font-size: 12px; line-height: 1.6; color: #606775; }
+.endpoint-preview { margin-top: -7px; }
+.model-help { margin-top: 12px; }
+.model-settings .text-link { padding-block: 2px; }
+.model-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-block: 10px 2px;
+}
+.primary-btn, .secondary-btn { padding: 9px 17px; border-radius: 999px; font-size: 14px; line-height: 1.4; }
+.primary-btn { background: #17191b; color: white; }
+.secondary-btn { border: 1px solid #d2d7dd; background: white; }
+.primary-btn:hover { background: #34373b; }
+.secondary-btn:hover { background: #f7f8fa; }
+.model-footer { position: sticky; bottom: 0; margin-top: 14px; border-top: 1px solid #e5e7eb; background: white; }
+.model-notice { border-radius: 10px; margin-top: 10px; font-size: 13px; padding: 10px 12px; background: #eff3f8; }
+.model-notice.ok { color: #176344; background: #ebf8f1; }
+.model-notice.error { color: #a12824; background: #fff1ef; }
+@media (max-width: 720px) {
+  .settings-layout { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .settings-layout nav { display: flex; border: none; padding: 0; gap: 6px; }
+  .settings-layout nav button { text-align: center; margin: 0; padding: 9px 5px; }
+  .model-fields { grid-template-columns: minmax(0,1fr); row-gap: 12px; }
+  .model-actions { gap: 8px; }
+  .model-actions .primary-btn, .model-actions .secondary-btn { padding: 9px 12px; }
+}
+
+@media (max-height: 510px) {
+  .model-footer { position: static; }
+}
+@media (max-width: 370px) {
+  .model-settings section label { font-size: 13px; }
+  .settings-layout { gap: 12px; }
+  .settings-layout nav button { padding-block: 7px; }
+  .model-actions .primary-btn, .model-actions .secondary-btn { font-size: 13px; padding: 8px 10px; }
+  .model-actions { gap: 5px; }
+  .scope-pill { font-size: 11px; padding: 4px 8px; }
+}
+
+.hub-dialog:has(.model-footer, .tree-actions) .dialog-body { padding-bottom: 0; scroll-padding-bottom: 114px; }
+.hub-dialog .model-footer, .hub-dialog .tree-actions { padding-bottom: 12px; }
+.model-footer { z-index: 2; }
+.model-fields input, .model-fields select { scroll-margin: 10px; }

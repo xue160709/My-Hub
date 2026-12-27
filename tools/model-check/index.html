@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8"><title>My Hub · 本地模型检测</title>
+<style>body{max-width:640px;margin:12vh auto;font:18px/1.7 system-ui;color:#222}pre{white-space:pre-wrap;background:#f4f5f7;padding:20px;border-radius:14px}</style>
+<h1>My Hub · 本地模型检测</h1>
+<p>使用公开 Prompt API。点击下方按钮可下载模型并测试 React 文档标签，不读取个人书签或历史。</p>
+<pre id="report" aria-live="polite">检测中…</pre>
+<script>
+(async()=>{
+ const report=document.querySelector('#report');
+ if(!globalThis.LanguageModel){ report.textContent='Prompt API 未提供';return }
+ const state=await LanguageModel.availability();
+ report.textContent='Prompt API · '+state;
+ report.textContent+='\n中文输入和输出 · '+await LanguageModel.availability({expectedInputs:[{type:'text',languages:['zh']}],expectedOutputs:[{type:'text',languages:['zh']}]}).catch(()=> '检测失败');
+ if(state!=='available')return;
+ const session=await LanguageModel.create();
+ try{ report.textContent+='\n本地回答 · '+await session.prompt('What is 2 plus 3? Reply with only the digit.'); } finally{session.destroy()}
+})().catch(e=>document.querySelector('#report').textContent+='\n'+e.message)
+</script>
+<button id="install">下载 Chrome 本地模型并测试英文书签</button>
+<script>
+document.querySelector('#install').onclick=async function(){
+ this.disabled=true;
+ const out=document.querySelector('#report');
+ out.textContent='正在准备模型…';
+ try {
+ const session=await LanguageModel.create({
+ initialPrompts:[{role:'system',content:'Suggest two concise English tags for a bookmark. Reply with comma-separated tags only.'}],
+ monitor(m){m.addEventListener('downloadprogress',e=>out.textContent='下载进度 '+(100*e.loaded).toFixed(1)+'%')}
+ });
+ try{out.textContent='模型就绪，正在测试…';const result=await session.prompt('Title: React documentation, URL: https://react.dev/');
+ out.textContent='React documentation → '+result+'\nPrompt API · '+await LanguageModel.availability()}
+ finally{session.destroy()}
+ }catch(e){out.textContent=e.name+' '+e.message}finally{this.disabled=false}
+}
+</script>

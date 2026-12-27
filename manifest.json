@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "My Hub",
-  "description": "My Hub is a Chrome extension that helps you manage your bookmarks and history with AI.",
+  "description": "在新标签页搜索书签与历史，管理标签和网页组合，并使用自选 API 或 Chrome 本地模型整理书签。",
   "options_ui": {
-    "page": "src/pages/options/index.html"
+    "page": "src/pages/options/index.html",
+    "open_in_tab": true
   },
   "action": {
     "default_popup": "src/pages/popup/index.html",
@@ -17,38 +18,17 @@
   "icons": {
     "128": "icon-128.png"
   },
+  "optional_permissions": [
+    "tabs"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
   "permissions": [
-    "clipboardRead",
     "activeTab",
     "history",
-    "storage",
-    "sessions",
     "bookmarks"
-  ],
-  "content_scripts": [
-    {
-      "matches": [
-        "http://*/*",
-        "https://*/*",
-        "<all_urls>"
-      ],
-      "js": [
-        "src/pages/content/index.tsx"
-      ],
-      "css": [
-        "contentStyle.css"
-      ]
-    }
-  ],
-  "devtools_page": "src/pages/devtools/index.html",
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "contentStyle.css",
-        "icon-128.png",
-        "icon-32.png"
-      ],
-      "matches": []
-    }
   ]
 }

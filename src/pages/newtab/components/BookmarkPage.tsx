@@ -1,9 +1,15 @@
+import { useDismissMenu } from '../../../hooks/useDismissMenu';
+import ActiveModel from '../../../components/ActiveModel';
+import { useBookmarkAI } from '../hooks/useBookmarkAI';
+import { Modal } from '../../../components/Modal';
+import { Icon } from '../../../components/Icon';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useBookmarks } from '../hooks/useBookmarks';
-import { EnhancedBookmark } from '../../../types/bookmarks';
+import { ReviewPlan } from './ReviewPlan';
+import { EnhancedBookmark, BookmarkOrganization } from '../../../types/bookmarks';
 import { SortOrder } from '../types';
 import { BookmarkFolderTree } from './BookmarkFolderTree';
-import TagInput from '../../../components/TagInput';
+import TagInput, { useTagInput } from '../../../components/TagInput';
 import { ItemCard } from './ItemCard';
 import { formatDate } from '../utils';
 import BookmarkTree from '../../../components/BookmarkTree';
@@ -14,27 +20,9 @@ import { OrganizeProgressModal } from '../../../components/OrganizeProgressModal
 import { exportBookmarksToHTML } from '../../../lib/bookmarkExport';
 import { organizeBookmarksBatch, OrganizeProgress } from '../../../services/bookmarkOrganizeService';
 import UnifiedSearchBar from '../../../components/UnifiedSearchBar';
-import { getAllBookmarkTags } from '../../../db/indexedDB';
-import { buildTagGenerationPrompt } from '../../../lib/tagGenerationPrompts';
-import { sendMessage } from '../../../services/llmService';
 
+const PAGE_SIZE = 60;
 
-const useClickOutside = (ref: React.RefObject<any>, handler: () => void) => {
-    useEffect(() => {
-      const listener = (event: MouseEvent | TouchEvent) => {
-        if (!ref.current || ref.current.contains(event.target as Node)) {
-          return;
-        }
-        handler();
-      };
-      document.addEventListener('mousedown', listener);
-      document.addEventListener('touchstart', listener);
-      return () => {
-        document.removeEventListener('mousedown', listener);
-        document.removeEventListener('touchstart', listener);
-      };
-    }, [ref, handler]);
-};
 
 const ReorderConfirmModal: React.FC<{
     onClose: () => void;
@@ -43,19 +31,16 @@ const ReorderConfirmModal: React.FC<{
     isLoading: boolean;
 }> = ({ onClose, onConfirm, sortOrderText, isLoading }) => {
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50">
-            <div className="card w-full max-w-lg p-8">
-                <h3 className="text-lg font-bold mb-4">确认更新顺序</h3>
-                <p>是否要按照 **{sortOrderText}** 的顺序更新当前文件夹下的 Chrome 书签显示顺序？</p>
-                <p className="text-sm text-gray-500 mt-2">此操作会真实改变您在Chrome中的书签顺序，且不可撤销。</p>
+        <Modal isOpen onClose={onClose} widthClass="max-w-lg" title="确认更新顺序">
+                <p>是否要按照 「{sortOrderText}」 的顺序更新当前文件夹下的书签显示顺序？</p>
+                <p className="text-sm text-gray-500 mt-2">此操作会真实改变浏览器中的书签顺序，且不可撤销。</p>
                 <div className="flex justify-end space-x-4 mt-8">
                     <button onClick={onClose} className="px-5 py-2 rounded-full text-main bg-secondary hover:bg-gray-200 transition" disabled={isLoading}>取消</button>
                     <button onClick={onConfirm} className="px-5 py-2 rounded-full text-white bg-black hover:bg-gray-800 transition disabled:opacity-50" disabled={isLoading}>
                         {isLoading ? '更新中...' : '确认'}
                     </button>
                 </div>
-            </div>
-        </div>
+        </Modal>
     );
 };
 
@@ -74,230 +59,150 @@ const findFolder = (nodes: EnhancedBookmark[], id: string): EnhancedBookmark | n
   return null;
 };
 
-const flattenBookmarks = (nodes: EnhancedBookmark[]): EnhancedBookmark[] => {
-  let flat: EnhancedBookmark[] = [];
+const flattenBookmarks = (nodes: EnhancedBookmark[], flat: EnhancedBookmark[] = []): EnhancedBookmark[] => {
   for (const node of nodes) {
     if (node.url) { // It's a bookmark
         flat.push(node);
     }
     if (node.children) {
-        flat = flat.concat(flattenBookmarks(node.children));
+        flattenBookmarks(node.children, flat);
     }
   }
   return flat;
 };
 
-const getFaviconUrl = (url: string) => `https://www.google.com/s2/favicons?domain=${new URL(url).hostname}&sz=32`;
-
-
 // =================================================================================
 // Sub-components
 // =================================================================================
 
-const AddTagsModal: React.FC<{
-    onClose: () => void;
-    onSave: (tags: string[]) => void;
-}> = ({ onClose, onSave }) => {
-    const [tags, setTags] = useState<string[]>([]);
+function BulkActionDialog({ onClose, onSubmit, title, action, disabled, children }: {
+  onClose: () => void;
+  onSubmit: () => Promise<void>;
+  title: string;
+  action: string;
+  disabled: boolean;
+  children: React.ReactNode;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function submit() {
+    setBusy(true);
+    setFailed(false);
+    try { await onSubmit(); }
+    catch {
+      setFailed(true);
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal isOpen onClose={() => { if (!busy) onClose(); }} widthClass="max-w-lg" title={title}>
+      <fieldset disabled={busy} className="min-w-0">{children}</fieldset>
+      {failed && <p role="alert" className="text-red-700 mt-3">未能全部完成，请检查所选书签后重试。</p>}
+      <div className="flex justify-end gap-3 mt-6">
+        <button disabled={busy} onClick={onClose} className="secondary-btn">取消</button>
+        <button disabled={busy || disabled} onClick={submit} className="primary-btn">{busy ? '处理中…' : action}</button>
+      </div>
+    </Modal>
+  );
+}
 
-    return (
-        <div className="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50">
-            <div className="card w-full max-w-lg p-8">
-                <h3 className="text-lg font-bold mb-6">Add Tags</h3>
-                <TagInput tags={tags} setTags={setTags} />
-                <div className="flex justify-end space-x-4 mt-8">
-                    <button onClick={onClose} className="px-5 py-2 rounded-full text-main bg-secondary hover:bg-gray-200 transition">Cancel</button>
-                    <button onClick={() => onSave(tags)} className="px-5 py-2 rounded-full text-white bg-black hover:bg-gray-800 transition">Save</button>
-                </div>
-            </div>
-        </div>
-    );
-};
+function AddTagsModal({ onClose, onSave }: { onClose: () => void; onSave: (tags: string[]) => Promise<void> }) {
+  const tagInput = useTagInput();
+  return (
+    <BulkActionDialog title="添加标签" onClose={onClose} action="保存" disabled={!tagInput.allTags.length}
+      onSubmit={() => onSave(tagInput.allTags)}>
+      <TagInput {...tagInput} />
+    </BulkActionDialog>
+  );
+}
 
-const MoveBookmarksModal: React.FC<{
-    onClose: () => void;
-    onMove: (targetParentId: string) => void;
-}> = ({ onClose, onMove }) => {
-    const [targetId, setTargetId] = useState('1');
-    
-    return (
-        <div className="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50">
-            <div className="card w-full max-w-lg p-8">
-                <h3 className="text-lg font-bold mb-6">Move to Folder</h3>
-                <BookmarkTree selectedFolder={targetId} setSelectedFolder={setTargetId} />
-                <div className="flex justify-end space-x-4 mt-8">
-                    <button onClick={onClose} className="px-5 py-2 rounded-full text-main bg-secondary hover:bg-gray-200 transition">Cancel</button>
-                    <button onClick={() => onMove(targetId)} className="px-5 py-2 rounded-full text-white bg-black hover:bg-gray-800 transition">Move</button>
-                </div>
-            </div>
-        </div>
-    );
-};
+function MoveBookmarksModal({ onClose, onMove }: { onClose: () => void; onMove: (id: string) => Promise<void> }) {
+  const [targetId, setTargetId] = useState('');
+  return (
+    <BulkActionDialog title="移动到文件夹" onClose={onClose} action="移动" disabled={!targetId}
+      onSubmit={() => onMove(targetId)}>
+      <BookmarkTree selectedFolder={targetId} setSelectedFolder={setTargetId} />
+    </BulkActionDialog>
+  );
+}
 
 const EditModal: React.FC<{
     item: EnhancedBookmark;
     onClose: () => void;
-    onSave: (id: string, newTitle: string, newUrl: string, newTags: string[], newParentId: string) => void;
-    moveBookmark: (id: string, newParentId: string) => Promise<void>;
-}> = ({ item, onClose, onSave, moveBookmark }) => {
+    onSave: (id: string, newTitle: string, newUrl: string, newTags: string[], newParentId: string) => Promise<void>;
+}> = ({ item, onClose, onSave }) => {
     const [title, setTitle] = useState(item.title);
     const [url, setUrl] = useState(item.url || '');
-    const [tags, setTags] = useState(item.tags || []);
-    const [parentId, setParentId] = useState(item.parentId || '1');
-    const [isGenerating, setIsGenerating] = useState(false);
-    const [abortController, setAbortController] = useState<AbortController | null>(null);
-    const [statusMessage, setStatusMessage] = useState('');
-    const hasAutoSuggestedRef = useRef(false);
+    const tagInput = useTagInput(item.tags);
+    const [parentId, setParentId] = useState(item.parentId || '');
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState('');
+    const { isGenerating, statusMessage, cancel, generate } = useBookmarkAI(tagInput.setTags);
 
-    const unwrapCodeFence = (text: string): string => {
-        if (!text) return '';
-        const fenced = text.match(/```(?:\w+)?\s*([\s\S]*?)```/);
-        return (fenced ? fenced[1] : text).trim();
-    };
-
-    const handleGenerateTags = async () => {
-        if (!title || !url) {
-            setStatusMessage('请先填写标题和URL');
-            return;
-        }
-
-        setIsGenerating(true);
-        setStatusMessage('正在生成标签...');
-
-        const controller = new AbortController();
-        setAbortController(controller);
-
+    const handleSave = async () => {
+        if (!title.trim() || !URL.canParse(url)) return setError('请填写标题和有效的网址。');
+        cancel();
+        setSaving(true);
+        setError('');
         try {
-            const existingBookmarkTags = await getAllBookmarkTags();
-            const allExistingTags = Array.from(new Set(
-                existingBookmarkTags.flatMap((bookmark: { tags: string[] }) => bookmark.tags)
-            ));
-
-            const systemPrompt = buildTagGenerationPrompt(allExistingTags);
-            const userMessage = `标题: "${title}"\nURL: "${url}"`;
-
-            const messages = [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userMessage }
-            ];
-
-            let generatedContent = '';
-
-            await sendMessage(
-                messages,
-                {
-                    onUpdate: (chunk: string) => {
-                        generatedContent += chunk;
-                    },
-                    onFinish: () => {
-                        const finalContent = unwrapCodeFence(generatedContent);
-                        if (finalContent) {
-                            const generatedTags = finalContent
-                                .trim()
-                                .split(',')
-                                .map(tag => tag.trim())
-                                .filter(tag => tag.length > 0);
-                            setTags(generatedTags);
-                            setStatusMessage(`成功生成 ${generatedTags.length} 个标签`);
-                        } else {
-                            setStatusMessage('标签生成完成，但未获得有效结果');
-                        }
-                        setIsGenerating(false);
-                        setAbortController(null);
-                    },
-                    onError: (error: Error) => {
-                        console.error('生成标签失败:', error);
-                        setStatusMessage(`生成标签失败: ${error.message}`);
-                        setIsGenerating(false);
-                        setAbortController(null);
-                    },
-                },
-                controller.signal
-            );
-        } catch (error) {
-            console.error('生成标签出错:', error);
-            setStatusMessage('生成标签出错，请稍后重试');
-            setIsGenerating(false);
-            setAbortController(null);
+            await onSave(item.id, title.trim(), url.trim(), tagInput.allTags, parentId);
+            onClose();
+        } catch {
+            setError('未能全部保存，请检查书签和文件夹后重试。');
+            setSaving(false);
         }
-    };
-
-    const handleCancelGeneration = () => {
-        if (abortController) {
-            abortController.abort();
-            setAbortController(null);
-            setIsGenerating(false);
-            setStatusMessage('已取消生成');
-        }
-    };
-
-    // 打开弹窗时，若开启自动建议，则自动生成标签（与 AddBookmarkForm 保持一致）
-    useEffect(() => {
-        const autoSuggestEnabled = JSON.parse(localStorage.getItem('autoSuggestBookmarkInfo') || 'false');
-        if (autoSuggestEnabled && title && url && !hasAutoSuggestedRef.current) {
-            hasAutoSuggestedRef.current = true;
-            handleGenerateTags();
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    const handleSave = () => {
-        onSave(item.id, title, url, tags, parentId);
-        onClose();
     };
     
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50">
-            <div className="card w-full max-w-lg p-8">
-                <h3 className="text-lg font-bold mb-6">Edit Bookmark</h3>
-                <div className="space-y-4">
+        <Modal isOpen onClose={() => { if (!saving) onClose(); }} widthClass="max-w-lg" title="编辑书签">
+                <ActiveModel />
+                <fieldset disabled={saving} className="min-w-0 space-y-4">
                     <div>
-                        <label className="text-sm font-medium text-gray-600">Title</label>
-                        <input type="text" value={title} onChange={e => setTitle(e.target.value)} className="w-full mt-1 px-4 py-2 bg-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-300"/>
+                        <label htmlFor="edit-title" className="text-sm font-medium text-gray-600">标题</label>
+                        <input id="edit-title" type="text" value={title} onChange={e => { cancel(); setError(''); setTitle(e.target.value); }} className="w-full mt-1 px-4 py-2 bg-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-300"/>
                     </div>
                     <div>
-                        <label className="text-sm font-medium text-gray-600">URL</label>
-                        <input type="text" value={url} onChange={e => setUrl(e.target.value)} className="w-full mt-1 px-4 py-2 bg-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-300"/>
+                        <label htmlFor="edit-url" className="text-sm font-medium text-gray-600">网址</label>
+                        <input id="edit-url" type="url" value={url} onChange={e => { cancel(); setError(''); setUrl(e.target.value); }} className="w-full mt-1 px-4 py-2 bg-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-300"/>
                     </div>
                 <div>
                     <div className="flex items-center justify-between mb-2">
-                        <label className="text-sm font-medium text-gray-600">Tags</label>
+                        <label className="text-sm font-medium text-gray-600">标签</label>
                         {isGenerating ? (
                             <button
-                                onClick={handleCancelGeneration}
+                                onClick={cancel}
                                 className="px-3 py-1 text-xs bg-red-500 text-white rounded-md hover:bg-red-600 transition-colors"
                             >
                                 取消
                             </button>
                         ) : (
                             <button
-                                onClick={() => handleGenerateTags()}
+                                onClick={() => generate(title, url)}
                                 disabled={!title || !url}
                                 className="px-3 py-1 text-xs bg-black text-white rounded-md hover:bg-gray-800 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
                             >
-                                AI
+                                AI 生成标签
                             </button>
                         )}
                     </div>
-                    <TagInput tags={tags} setTags={setTags} />
+                    <TagInput {...tagInput} />
                     {statusMessage && (
-                        <p className="mt-2 text-xs text-gray-500">{statusMessage}</p>
+                        <p className="mt-2 text-xs text-gray-600" role="status">{statusMessage}</p>
                     )}
                 </div>
                     <div>
-                        <label className="text-sm font-medium text-gray-600">Folder</label>
+                        <label className="text-sm font-medium text-gray-600">保存文件夹</label>
                         <BookmarkTree selectedFolder={parentId} setSelectedFolder={setParentId} />
                     </div>
-                </div>
+                </fieldset>
+                {error && <p role="alert" className="text-sm text-red-700 mt-3">{error}</p>}
                 <div className="flex justify-end space-x-4 mt-8">
-                    <button onClick={onClose} className="px-5 py-2 rounded-full text-main bg-secondary hover:bg-gray-200 transition">Cancel</button>
-                    <button onClick={handleSave} className="px-5 py-2 rounded-full text-white bg-black hover:bg-gray-800 transition">Save</button>
+                    <button disabled={saving} onClick={onClose} className="secondary-btn">取消</button>
+                    <button disabled={saving} onClick={handleSave} className="primary-btn">{saving ? '保存中…' : '保存'}</button>
                 </div>
-            </div>
-        </div>
+        </Modal>
     )
 }
-
 
 // =================================================================================
 // Main Component
@@ -331,23 +236,32 @@ export const BookmarkPage: React.FC = () => {
     applyBookmarkOrganizationBatch
   } = useBookmarks();
 
-  const [selectedFolderId, setSelectedFolderId] = useState('1'); // '1' is usually the bookmarks bar
+  const [selectedFolderId, setSelectedFolderId] = useState('1');
+  const [foldersOpen, setFoldersOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const listRef = useRef<HTMLElement>(null);
+  const selectedIds = useMemo(() => new Set(selectedBookmarkIds), [selectedBookmarkIds]);
+  useEffect(() => {
+    setLimit(PAGE_SIZE);
+    listRef.current?.scrollTo({ top: 0 });
+  }, [selectedFolderId, searchTerm, sortOrder]);
   const [editingItem, setEditingItem] = useState<EnhancedBookmark | null>(null);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
-  useClickOutside(moreMenuRef, () => setShowMoreMenu(false));
+  useDismissMenu(moreMenuRef, showMoreMenu, setShowMoreMenu);
   const [isMoveModalOpen, setIsMoveModalOpen] = useState(false);
   const [isAddTagsModalOpen, setIsAddTagsModalOpen] = useState(false);
   const [showReorderConfirm, setShowReorderConfirm] = useState(false);
   const [isAutoOrganizeModalOpen, setIsAutoOrganizeModalOpen] = useState(false);
   const [organizeMenuOpen, setOrganizeMenuOpen] = useState(false);
   const organizeMenuRef = useRef<HTMLDivElement>(null);
-  useClickOutside(organizeMenuRef, () => setOrganizeMenuOpen(false));
+  useDismissMenu(organizeMenuRef, organizeMenuOpen, setOrganizeMenuOpen);
   
   // AI整理书签相关状态
   const [isOrganizeModalOpen, setIsOrganizeModalOpen] = useState(false);
   const [isOrganizeProgressModalOpen, setIsOrganizeProgressModalOpen] = useState(false);
+  const [organizeFailed, setOrganizeFailed] = useState(false);
   const [organizeProgress, setOrganizeProgress] = useState<OrganizeProgress>({
     currentBatch: 0,
     totalBatches: 0,
@@ -355,6 +269,7 @@ export const BookmarkPage: React.FC = () => {
     totalCount: 0,
     currentStatus: ''
   });
+  const [pendingPlan, setPendingPlan] = useState<BookmarkOrganization[]>([]);
   const [organizeAbortController, setOrganizeAbortController] = useState<AbortController | null>(null);
 
   const handleAutoOrganizeModalClose = (refresh?: boolean) => {
@@ -365,80 +280,49 @@ export const BookmarkPage: React.FC = () => {
   };
 
   // AI整理书签处理函数
+  // Every batch belongs to one user action. Closing cancels pending work and discards the preview.
+  useEffect(() => () => organizeAbortController?.abort(), [organizeAbortController]);
+
   const handleOrganizeConfirm = async (action: 'export' | 'organize') => {
-    console.log('[BookmarkPage] 用户确认AI整理操作:', action);
     setIsOrganizeModalOpen(false);
-    
     if (action === 'export') {
-      console.log('[BookmarkPage] 执行导出书签操作');
       exportBookmarksToHTML(bookmarks);
-      return; // 导出后直接返回
+      return;
     }
-    
-    // 开始整理流程
-    console.log('[BookmarkPage] 开始AI整理书签流程');
+
+    setOrganizeFailed(false);
+    setOrganizeProgress({ currentBatch: 0, totalBatches: 0, processedCount: 0, totalCount: 0, currentStatus: '正在准备书签…' });
     setIsOrganizeProgressModalOpen(true);
-    
     const controller = new AbortController();
     setOrganizeAbortController(controller);
-
-    console.log('[BookmarkPage] 开始AI整理书签流程', bookmarks);
-    
+    const plan: BookmarkOrganization[] = [];
     try {
       await organizeBookmarksBatch(
-        bookmarks,
-        bookmarks,
-        (progress: OrganizeProgress) => {
-          console.log('[BookmarkPage] 整理进度更新:', progress);
-          setOrganizeProgress(progress);
-        },
-        applyBookmarkOrganizationBatch,
+        bookmarks, bookmarks,
+        progress => { if (!controller.signal.aborted) setOrganizeProgress(progress); },
+        async batch => { plan.push(...batch); },
         controller.signal
       );
-      
-      console.log('[BookmarkPage] AI整理书签完成或中止');
-      
-      // 刷新书签数据
-      await refreshBookmarks();
-      
-      // 如果操作不是被中止的，那么就显示完成
-      if (!controller.signal.aborted) {
-        setOrganizeProgress(prev => ({ ...prev, currentStatus: '整理完成！可以关闭窗口。' }));
+      if (controller.signal.aborted) return;
+      if (plan.length) {
+        setIsOrganizeProgressModalOpen(false);
+        setPendingPlan(plan);
+      } else {
+        setOrganizeProgress(prev => ({ ...prev, currentStatus: prev.totalCount ? '没有可应用的整理建议。' : '根目录没有待整理的书签。' }));
       }
-      
     } catch (error) {
-      console.error('[BookmarkPage] AI整理书签失败:', error);
-      setOrganizeProgress(prev => ({ 
-        ...prev, 
-        currentStatus: `整理失败: ${error instanceof Error ? error.message : '未知错误'}` 
-      }));
+      if (controller.signal.aborted) return;
+      setOrganizeFailed(true);
+      setOrganizeProgress(prev => ({ ...prev, currentStatus: error instanceof Error ? error.message : '生成建议失败，请重试。' }));
     } finally {
-      setOrganizeAbortController(null);
+      setOrganizeAbortController(prev => prev === controller ? null : prev);
     }
   };
 
   const handleOrganizeProgressClose = () => {
-    console.log('[BookmarkPage] 关闭整理进度对话框');
-    if (organizeAbortController) {
-      if (window.confirm('正在进行AI整理，确定要中止吗？')) {
-        console.log('[BookmarkPage] 用户确认中止，取消整理操作');
-        organizeAbortController.abort();
-        setOrganizeAbortController(null);
-      } else {
-        console.log('[BookmarkPage] 用户取消中止操作');
-        return; // 如果用户取消，则不关闭对话框
-      }
-    }
+    organizeAbortController?.abort();
+    setOrganizeAbortController(null);
     setIsOrganizeProgressModalOpen(false);
-    setOrganizeProgress({
-      currentBatch: 0,
-      totalBatches: 0,
-      processedCount: 0,
-      totalCount: 0,
-      currentStatus: ''
-    });
-    // 强制刷新一下数据，以防有部分应用的结果
-    refreshBookmarks();
   };
 
   const handleSortChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -446,7 +330,7 @@ export const BookmarkPage: React.FC = () => {
     updateSortOrder({ key, order });
   };
 
-  const selectedFolder = useMemo(() => findFolder(bookmarks, selectedFolderId), [bookmarks, selectedFolderId]);
+  const selectedFolder = useMemo(() => findFolder(bookmarks, selectedFolderId) ?? bookmarks.find(node => !node.url), [bookmarks, selectedFolderId]);
   const allBookmarksFlat = useMemo(() => flattenBookmarks(bookmarks), [bookmarks]);
   
   const searchResults = useMemo(() => {
@@ -461,14 +345,14 @@ export const BookmarkPage: React.FC = () => {
   }, [searchTerm, allBookmarksFlat]);
 
   const handleDelete = (id: string) => {
-      if(window.confirm("Are you sure you want to delete this bookmark?")) {
+      if(window.confirm("确定删除这个书签吗？")) {
           deleteBookmark(id);
       }
   }
 
   const handleSaveEdit = async (id: string, newTitle: string, newUrl: string, newTags: string[], newParentId: string) => {
     const originalItem = findFolder(bookmarks, id);
-    if (!originalItem) return;
+    if (!originalItem) throw new Error('找不到要编辑的书签。');
 
     // Update title/url if changed
     if (originalItem.title !== newTitle || originalItem.url !== newUrl) {
@@ -476,7 +360,7 @@ export const BookmarkPage: React.FC = () => {
     }
 
     // Update tags if changed
-    const tagsChanged = JSON.stringify(originalItem.tags?.sort()) !== JSON.stringify(newTags.sort());
+    const tagsChanged = JSON.stringify(originalItem.tags ?? []) !== JSON.stringify(newTags);
     if (tagsChanged) {
         await updateBookmarkTags(id, newTags);
     }
@@ -528,7 +412,7 @@ export const BookmarkPage: React.FC = () => {
   };
 
   const handleBulkDelete = () => {
-    if (window.confirm(`Are you sure you want to delete ${selectedBookmarkIds.length} bookmarks?`)) {
+    if (window.confirm(`确认删除所选的 ${selectedBookmarkIds.length} 个书签吗？`)) {
       deleteBookmarks(selectedBookmarkIds);
       toggleMultiSelectMode();
     }
@@ -536,19 +420,19 @@ export const BookmarkPage: React.FC = () => {
 
   const bookmarkPageActions: ActionItem[] = [
     {
-      label: 'Move to folder...',
+      label: '移动到文件夹',
       onClick: () => setIsMoveModalOpen(true),
       className: "text-main hover:text-gray-600",
       disabled: selectedBookmarkIds.length === 0,
     },
     {
-      label: 'Add tags...',
+      label: '添加标签',
       onClick: () => setIsAddTagsModalOpen(true),
       className: "text-main hover:text-gray-600",
       disabled: selectedBookmarkIds.length === 0,
     },
     {
-      label: 'Delete',
+      label: '删除',
       onClick: handleBulkDelete,
       className: 'text-red-600 hover:text-red-800',
       disabled: selectedBookmarkIds.length === 0,
@@ -580,87 +464,95 @@ export const BookmarkPage: React.FC = () => {
 
   const bookmarkActions = (item: EnhancedBookmark) => [
     {
-      label: 'Edit',
+      label: '编辑',
       icon: 'edit',
       onClick: () => setEditingItem(item),
     },
     {
-      label: 'Delete',
+      label: '删除',
       icon: 'delete',
       onClick: () => handleDelete(item.id),
     },
   ];
 
   if (loading) {
-    return <p className="text-center text-secondary">Loading bookmarks...</p>;
+    return <p className="text-center text-secondary">正在加载书签…</p>;
   }
 
   return (
-    <div className="flex h-full pl-10">
-      <aside className="w-1/5 min-w-[120px] h-full pr-4 border-r border-gray-200 relative z-20  overflow-y-auto pt-10 ">
-        <div className="flex justify-between items-center mb-4 pr-2">
-            <h2 className="text-xl font-bold text-main">Folders</h2>
+    <div className="bookmarks-page">
+      <aside className="folder-panel">
+        <div className="flex justify-between items-center gap-2">
+            <h2 className="folder-heading font-semibold text-lg">文件夹</h2>
+            <button className="folder-toggle" aria-expanded={foldersOpen} aria-controls="folder-list"
+              onClick={() => setFoldersOpen(!foldersOpen)}>
+              <Icon name="folder" />{foldersOpen ? '收起文件夹' : '选择文件夹'}
+            </button>
             <div className="relative" ref={organizeMenuRef}>
-                <button onClick={() => setOrganizeMenuOpen(!organizeMenuOpen)} className="p-1 rounded-full hover:bg-gray-200 transition">
-                    <span className="material-symbols-outlined icon-linear text-lg">more_horiz</span>
+                <button aria-expanded={organizeMenuOpen} onClick={() => setOrganizeMenuOpen(!organizeMenuOpen)} className="px-3 py-2 bg-white text-sm font-medium border border-gray-200 rounded-xl">
+                    AI 整理
                 </button>
                 {organizeMenuOpen && (
-                    <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg z-10 border">
+                    <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-lg z-30 border border-gray-200">
                         <div className="py-1">
-                            <div
-                                onClick={() => {
+                            <button onClick={() => {
                                     setIsAutoOrganizeModalOpen(true);
                                     setOrganizeMenuOpen(false);
                                 }}
-                                className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
+                                className="flex w-full items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
                             >
-                                AI生成文件夹结构
-                            </div>
-                            <div
-                                onClick={() => {
-                                    console.log('[BookmarkPage] 用户点击AI整理书签');
+                                生成文件夹结构
+                            </button>
+                            <button onClick={() => {
                                     setIsOrganizeModalOpen(true);
                                     setOrganizeMenuOpen(false);
                                 }}
-                                className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
+                                className="flex w-full items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
                             >
-                                AI整理书签
-                            </div>
+                                整理书签与标签
+                            </button>
                         </div>
                     </div>
                 )}
             </div>
         </div>
+        <div id="folder-list" className={foldersOpen ? 'folder-list expanded' : 'folder-list'}>
         <BookmarkFolderTree 
           nodes={bookmarks} 
-          selectedFolderId={selectedFolderId} 
-          onSelectFolder={setSelectedFolderId}
+          selectedFolderId={selectedFolder?.id ?? selectedFolderId}
+          onSelectFolder={id => { setSelectedFolderId(id); setSearchTerm(''); setFoldersOpen(false); }}
           createFolder={createFolder}
           renameFolder={renameFolder}
           deleteFolder={deleteFolder}
         />
+        </div>
       </aside>
       
-      <main className="flex-1 h-full overflow-y-auto">
-        <header className="sticky top-0 z-5 flex items-center justify-between bg-[#F9F9F9] pb-4 pt-10 px-8 ">
+      <main className="bookmark-list scroll-list" ref={listRef} onScroll={event => {
+        const list = event.currentTarget;
+        if (limit < bookmarksToDisplay.length && list.scrollTop + list.clientHeight >= list.scrollHeight - 300) {
+          setLimit(limit + PAGE_SIZE);
+        }
+      }}>
+        <header className="bookmark-header">
           <h2 className="text-xl font-bold text-main">
-            {isMultiSelectMode ? `Selected ${selectedBookmarkIds.length} items` : (searchTerm ? `Search Results for "${searchTerm}"` : selectedFolder?.title || 'Bookmarks')}
+            {isMultiSelectMode ? `已选 ${selectedBookmarkIds.length} 项` : (searchTerm ? `“${searchTerm}” 的搜索结果` : selectedFolder?.title || '书签')}
           </h2>
-          <div className="flex items-center space-x-4">
-            <div className="w-64">
+          <div className="bookmark-controls">
+            <div className="bookmark-search">
                 <UnifiedSearchBar
                     mode="bookmark"
                     value={searchTerm}
                     onChange={setSearchTerm}
-                    placeholder="Search in bookmarks..."
+                    placeholder="搜索所有书签"
                     loading={loading}
                 />
             </div>
             <div className="relative">
-                <select 
+                <select aria-label="书签排序"
                     value={`${sortOrder.key}-${sortOrder.order}`}
                     onChange={handleSortChange}
-                    className="bg-secondary border-none rounded-full px-4 py-2 text-main appearance-none focus:ring-2 focus:ring-gray-300 transition cursor-pointer"
+                    className="bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm"
                 >
                     <option value="dateAdded-desc">按添加日期(降序)</option>
                     <option value="dateAdded-asc">按添加日期(升序)</option>
@@ -671,30 +563,28 @@ export const BookmarkPage: React.FC = () => {
                 </select>
             </div>
             <div className="relative" ref={moreMenuRef}>
-                <button onClick={() => setShowMoreMenu(!showMoreMenu)} className="p-2 rounded-full bg-secondary hover:bg-gray-200 transition">
-                    <span className="material-symbols-outlined icon-linear text-lg">more_vert</span>
+                <button aria-label="书签操作" aria-expanded={showMoreMenu} onClick={() => setShowMoreMenu(!showMoreMenu)} className="p-2 rounded-full bg-secondary hover:bg-gray-200 transition">
+                    <Icon name="more" />
                 </button>
                 {showMoreMenu && (
-                    <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg z-10 border">
+                    <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-lg z-30 border border-gray-200">
                         <div className="py-1">
-                            <div
-                                onClick={() => {
+                            <button onClick={() => {
                                     toggleMultiSelectMode();
                                     setShowMoreMenu(false);
                                 }}
-                                className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
+                                className="flex w-full items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
                             >
-                                Select
-                            </div>
-                            <div
-                                onClick={() => {
+                                选择书签
+                            </button>
+                            <button onClick={() => {
                                     setShowReorderConfirm(true);
                                     setShowMoreMenu(false);
                                 }}
-                                className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
+                                className="flex w-full items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
                             >
-                                更新Chrome书签顺序
-                            </div>
+                                更新浏览器书签顺序
+                            </button>
                         </div>
                     </div>
                 )}
@@ -702,8 +592,8 @@ export const BookmarkPage: React.FC = () => {
           </div>
         </header>
 
-        <div className="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-6 px-8">
-            {bookmarksToDisplay.length > 0 ? bookmarksToDisplay.map(item => {
+        <div className="hub-grid">
+            {bookmarksToDisplay.length > 0 ? bookmarksToDisplay.slice(0, limit).map(item => {
               const dateToDisplay = sortOrder.key === 'dateLastUsed' ? item.dateLastUsed : item.dateAdded;
               
               return (
@@ -711,22 +601,26 @@ export const BookmarkPage: React.FC = () => {
                     key={item.id}
                     href={item.url!}
                     title={item.title}
-                    hostname={new URL(item.url!).hostname}
-                    faviconUrl={getFaviconUrl(item.url!)}
+                    hostname={URL.canParse(item.url!) ? new URL(item.url!).hostname : item.url!}
                     tags={item.tags}
                     actions={bookmarkActions(item)}
                     timeLabel={dateToDisplay ? formatDate(dateToDisplay) : undefined}
                     isMultiSelectMode={isMultiSelectMode}
-                    isSelected={selectedBookmarkIds.includes(item.id)}
+                    isSelected={selectedIds.has(item.id)}
                     onSelect={() => toggleBookmarkSelection(item.id)}
                 />
               );
             }) : (
                 <p className="text-center text-secondary pt-10 col-span-full">
-                    {searchTerm ? "No results found." : "This folder is empty."}
+                    {searchTerm ? "没有找到符合条件的书签。" : "此文件夹为空。"}
                 </p>
             )}
         </div>
+        {bookmarksToDisplay.length > limit && (
+          <button className="secondary-btn block mx-auto mt-6" onClick={() => setLimit(limit + PAGE_SIZE)}>
+            显示更多书签（已显示 {limit} / {bookmarksToDisplay.length}）
+          </button>
+        )}
       </main>
 
       {editingItem && (
@@ -734,7 +628,6 @@ export const BookmarkPage: React.FC = () => {
             item={editingItem} 
             onClose={() => setEditingItem(null)} 
             onSave={handleSaveEdit}
-            moveBookmark={moveBookmark}
         />
       )}
 
@@ -767,9 +660,6 @@ export const BookmarkPage: React.FC = () => {
           isOpen={isAutoOrganizeModalOpen}
           onClose={handleAutoOrganizeModalClose}
           bookmarks={bookmarks}
-          createFolder={createFolder}
-          renameFolder={renameFolder}
-          deleteFolder={deleteFolder}
           isBulkUpdating={isBulkUpdating}
           applyBookmarkOrganization={applyBookmarkOrganization}
         />
@@ -777,14 +667,18 @@ export const BookmarkPage: React.FC = () => {
 
       {isOrganizeModalOpen && (
         <OrganizeBookmarksModal
-          onClose={() => {
-            console.log('[BookmarkPage] 用户关闭AI整理确认对话框');
-            setIsOrganizeModalOpen(false);
-          }}
+          onClose={() => setIsOrganizeModalOpen(false)}
           onConfirm={handleOrganizeConfirm}
           isLoading={isOrganizeProgressModalOpen}
         />
       )}
+
+      {pendingPlan.length > 0 && <ReviewPlan plan={pendingPlan} bookmarks={bookmarks}
+        close={() => setPendingPlan([])}
+        apply={async items => {
+          try { await applyBookmarkOrganizationBatch(items); }
+          finally { await refreshBookmarks(); }
+        }} />}
 
       {isOrganizeProgressModalOpen && (
         <OrganizeProgressModal
@@ -796,7 +690,8 @@ export const BookmarkPage: React.FC = () => {
           processedCount={organizeProgress.processedCount}
           totalCount={organizeProgress.totalCount}
           currentStatus={organizeProgress.currentStatus}
-          canClose={organizeAbortController === null && organizeProgress.currentStatus.includes('完成')}
+          busy={organizeAbortController !== null}
+          retry={organizeFailed ? () => handleOrganizeConfirm('organize') : undefined}
         />
       )}
 

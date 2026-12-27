@@ -23,25 +23,10 @@ ${existingFoldersJson}
 \`\`\`json
 [
   {
-    "title": "技术学习",
+    "title": "Bookmarks bar",
     "children": [
-      {
-        "title": "前端开发"
-      },
-      {
-        "title": "机器学习"
-      }
-    ]
-  },
-  {
-    "title": "兴趣爱好",
-    "children": [
-      {
-        "title": "旅游"
-      },
-      {
-        "title": "美食"
-      }
+      { "title": "技术学习", "children": [{ "title": "前端开发" }, { "title": "机器学习" }] },
+      { "title": "兴趣爱好", "children": [{ "title": "旅游" }, { "title": "美食" }] }
     ]
   }
 ]

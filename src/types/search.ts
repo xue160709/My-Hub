@@ -1,3 +1,9 @@
-import { HistoryItem } from '../pages/newtab/types';
-
-export type SearchResultItem = (HistoryItem & { type: 'history' }) | (chrome.bookmarks.BookmarkTreeNode & { type: 'bookmark' });
+export interface SearchResultItem {
+  type: 'history' | 'bookmark';
+  url: string;
+  title: string;
+  tags?: string[];
+  dateAdded?: number;
+  lastVisitTime?: number;
+  visitCount?: number;
+}

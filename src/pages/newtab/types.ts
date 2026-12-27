@@ -7,19 +7,10 @@ export interface HistoryItem {
   title: string;
   visitCount: number;
   lastVisitTime: number;
-  favicon: string;
-  deviceId: string;
-  deviceName: string;
-}
-
-export interface Device {
-  id: string;
-  name: string;
-  isCurrent: boolean;
 }
 
 export interface RecommendationItem
-  extends Omit<HistoryItem, 'visitCount' | 'deviceId' | 'deviceName'> {
+  extends Omit<HistoryItem, 'visitCount'> {
   /**
    * The number of unique days the item was visited within the specified time window.
    */

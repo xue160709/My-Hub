@@ -1,389 +1,280 @@
-import React, { useState, useEffect } from 'react';
-import { getLLMSettings, saveLLMSettings, testLLMConnection } from '../../../lib/llmUtils';
-import { LLMSettings } from '../../../types/llm';
-import { PROVIDERS, ProviderKey } from '../../../data/models';
+import React, { useEffect, useRef, useState } from 'react';
+import { getLLMSettings, saveLLMSettings, activeModelName, SETTINGS_KEY } from '../../../lib/llmUtils';
+import { authorize, endpoint, listModels, protocolFromUrl, testLLMConnection } from '../../../services/modelApi';
+import { newProfile, PROVIDERS, PROTOCOLS } from '../../../data/models';
+import type { Protocol, ProviderConfig } from '../../../types/llm';
+import LocalModelSettings from './LocalModelSettings';
 
-type GeminiNanoStatus = 'checking' | 'available' | 'unavailable' | 'downloading' | 'downloadable';
+type Task = 'list' | 'test' | 'save';
+type Notice = { kind: 'error' | 'ok' | 'info'; text: string };
 
-const LLMSettings: React.FC = () => {
-  const [settings, setSettings] = useState<LLMSettings>({
-    selectedProvider: '',
-    selectedModel: '',
-    apiKey: '',
-    customApiUrl: '',
-    customModel: '',
-    providers: {},
-    prioritizeGeminiNano: false,
-  });
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [isCustomProvider, setIsCustomProvider] = useState(false);
-  const [isCustomModel, setIsCustomModel] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
-  const [geminiNanoStatus, setGeminiNanoStatus] = useState<GeminiNanoStatus>('checking');
+function preview(profile: ProviderConfig) {
+  try { return endpoint(profile); } catch { return null; }
+}
+
+export default function LLMSettings() {
+  const [saved, setSaved] = useState(getLLMSettings);
+  const [id, setId] = useState(saved.selectedProvider);
+  const [drafts, setDrafts] = useState(saved.providers);
+  const [visible, setVisible] = useState(false);
+  const [models, setModels] = useState<string[]>([]);
+  const [filter, setFilter] = useState('');
+  const [notice, setNotice] = useState<Notice>();
+  const [busy, setBusy] = useState<Task>();
+  const current = useRef<AbortController | null>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const profile = drafts[id] ?? newProfile(id);
+  const preset = PROVIDERS[id];
+  const target = preview(profile);
+  const localOnly = saved.prioritizeGeminiNano;
+  const choices = preset?.models ?? [];
+  const matching = models.filter(model => model.toLowerCase().includes(filter.trim().toLowerCase()));
+  const isDraft = !!id && (id !== saved.selectedProvider || JSON.stringify(profile) !== JSON.stringify(saved.providers[id]));
+  const custom = Object.keys(drafts).filter(key => key.startsWith('custom:'));
 
   useEffect(() => {
-    const loadedSettings = getLLMSettings();
-    setSettings(loadedSettings);
-    setIsCustomProvider(loadedSettings.selectedProvider === 'custom');
-    setIsCustomModel(loadedSettings.selectedModel === 'custom');
-    
-    // 如果已选择提供商，从对应配置中加载 API Key
-    if (loadedSettings.selectedProvider && loadedSettings.selectedProvider !== 'custom') {
-      const providerConfig = loadedSettings.providers[loadedSettings.selectedProvider];
-      if (providerConfig) {
-        setSettings(prev => ({
-          ...prev,
-          apiKey: providerConfig.apiKey,
-          selectedModel: providerConfig.selectedModel,
-          customModel: providerConfig.customModel,
-        }));
-      }
+    if (notice && (!id || window.innerHeight <= 510)) noticeRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [notice, id]);
+
+  function reset(clearModels = true) {
+    current.current?.abort();
+    current.current = null;
+    setBusy(undefined);
+    setNotice(undefined);
+    setVisible(false);
+    if (clearModels) {
+      setModels([]);
+      setFilter('');
     }
-
-    // Check for Gemini Nano availability
-    const checkGeminiNanoAvailability = async () => {
-      let status: GeminiNanoStatus = 'unavailable';
-      try {
-        if (typeof LanguageModel !== 'undefined' && typeof LanguageModel.availability === 'function') {
-          status = await LanguageModel.availability();
-        }
-      } catch (error) {
-        console.error("Error checking Gemini Nano availability:", error);
+  }
+  useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key !== SETTINGS_KEY) return;
+      reset();
+      const next = getLLMSettings();
+      // Keep unsaved work for other providers. Never resurrect a profile removed in another tab.
+      const merged = { ...next.providers };
+      for (const [key, draft] of Object.entries(drafts)) {
+        if (JSON.stringify(saved.providers[key]) === JSON.stringify(next.providers[key])) merged[key] = draft;
       }
-      
-      setGeminiNanoStatus(status);
-
-      // 根据可用性及是否已有偏好决定是否需要更新并持久化
-      let nextSettingsToSave: LLMSettings | null = null;
-      setSettings(currentSettings => {
-        // Only default to 'on' if the setting has never been saved before.
-        const rawSettingsData = localStorage.getItem('llm_settings');
-        const hasSetNanoPreference = rawSettingsData ? 'prioritizeGeminiNano' in JSON.parse(rawSettingsData) : false;
-
-        if (status === 'available') {
-          if (!hasSetNanoPreference && !currentSettings.prioritizeGeminiNano) {
-            const next = { ...currentSettings, prioritizeGeminiNano: true } as LLMSettings;
-            nextSettingsToSave = next;
-            return next;
-          }
-        } else {
-          // If not available, always force it to off.
-          if (currentSettings.prioritizeGeminiNano) {
-            const next = { ...currentSettings, prioritizeGeminiNano: false } as LLMSettings;
-            nextSettingsToSave = next;
-            return next;
-          }
-        }
-        return currentSettings;
-      });
-
-      if (nextSettingsToSave) {
-        // 持久化最新的 Gemini Nano 偏好
-        saveLLMSettings(nextSettingsToSave);
-      }
+      const keepDraft = isDraft && merged[id] === profile;
+      setSaved(next);
+      setDrafts(merged);
+      setId(keepDraft ? id : next.selectedProvider);
+      setNotice({ kind: 'info', text: keepDraft ? '其他窗口更新了设置，已保留当前草稿。' : '已同步其他窗口保存的设置。' });
+    }
+    window.addEventListener('storage', sync);
+    return () => {
+      current.current?.abort();
+      window.removeEventListener('storage', sync);
     };
-    checkGeminiNanoAvailability();
-  }, []);
+  }, [saved, drafts, id, isDraft]);
 
-  const handleProviderChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const provider = e.target.value;
-    const isCustom = provider === 'custom';
-    setIsCustomProvider(isCustom);
-    setIsCustomModel(false);
-    
-    if (isCustom) {
-      setSettings(prev => ({
-        ...prev,
-        selectedProvider: provider,
-        selectedModel: '',
-        customModel: '',
-        apiKey: '',
-        customApiUrl: ''
-      }));
-    } else {
-      const providerConfig = settings.providers[provider];
-      setSettings(prev => ({
-        ...prev,
-        selectedProvider: provider,
-        selectedModel: providerConfig?.selectedModel || '',
-        customModel: providerConfig?.customModel || '',
-        apiKey: providerConfig?.apiKey || '',
-        customApiUrl: ''
-      }));
+  function select(next: string) {
+    reset();
+    if (next === 'custom') {
+      next = 'custom:' + crypto.randomUUID();
+      setDrafts(prev => ({ ...prev, [next]: newProfile(next) }));
     }
-  };
+    setId(next);
+  }
 
-  const handleModelChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const model = e.target.value;
-    const isCustom = model === 'custom';
-    setIsCustomModel(isCustom);
-    
-    setSettings(prev => ({
-      ...prev,
-      selectedModel: model,
-      customModel: isCustom ? '' : ''
-    }));
-  };
+  function edit(change: Partial<ProviderConfig>) {
+    setNotice(undefined);
+    if ('baseUrl' in change || 'protocol' in change || 'apiKey' in change || 'exactUrl' in change) setModels([]);
+    const next = { ...profile, ...change };
+    if (change.baseUrl) next.protocol = protocolFromUrl(change.baseUrl) ?? next.protocol;
+    if ('baseUrl' in change && profile.apiKey && profile.baseUrl && (!target || preview(next)?.url !== target.url)) {
+      next.apiKey = '';
+      setVisible(false);
+      setNotice({ kind: 'info', text: '接口地址已更改，请重新填写该地址的密钥。' });
+    }
+    setDrafts(prev => ({ ...prev, [id]: next }));
+  }
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value } = e.target;
-    setSettings(prev => ({ ...prev, [name]: value }));
-  };
-
-  const handleToggleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, checked } = e.target;
-    setSettings(prev => {
-      const next = { ...prev, [name]: checked } as LLMSettings;
-      // 立即持久化，确保 localStorage 中的开关状态与 UI 同步
-      saveLLMSettings(next);
-      return next;
-    });
-  };
-
-  const handleSave = () => {
-    saveLLMSettings(settings);
-    alert('设置已保存');
-  };
-
-  const handleTest = async () => {
-    setIsLoading(true);
-    setTestResult(null);
-    
+  function toggleLocal(enabled: boolean) {
+    reset();
     try {
-      const result = await testLLMConnection(settings);
-      setTestResult({ success: true, message: '连接测试成功！' });
+      setSaved(saveLLMSettings({ ...getLLMSettings(), prioritizeGeminiNano: enabled }));
+    } catch { setNotice({ kind: 'error', text: '未能保存本地模式设置，请检查浏览器存储。' }); }
+  }
+
+  async function run(task: Task) {
+    reset(false);
+    const controller = new AbortController();
+    current.current = controller;
+    setBusy(task);
+    const permissionHint = setTimeout(() => {
+      if (current.current === controller && target) {
+        setNotice({ kind: 'info', text: '正在等待浏览器授权，请核对站点 ' + new URL(target.url).hostname + '。' });
+      }
+    }, 400);
+    try {
+      if (localOnly) throw new Error('请先关闭仅本地模式。');
+      await authorize(profile, task === 'list');
+      clearTimeout(permissionHint);
+      controller.signal.throwIfAborted();
+      setNotice(undefined);
+      if (task === 'list') {
+        const ids = await listModels(profile, controller.signal);
+        controller.signal.throwIfAborted();
+        setFilter('');
+        setModels(ids);
+        setNotice({ kind: 'ok', text: '已获取 ' + ids.length + ' 个模型，请选择支持文本生成的模型。' });
+      } else if (task === 'test') {
+        await testLLMConnection(profile, controller.signal);
+        controller.signal.throwIfAborted();
+        setNotice({ kind: 'ok', text: '连接成功，已收到模型回复。' });
+      } else {
+        const previous = getLLMSettings();
+        if (previous.prioritizeGeminiNano) throw new Error('仅本地模式已开启。');
+        const name = profile.name.trim() || new URL(profile.baseUrl).host;
+        const next = saveLLMSettings({ ...previous, selectedProvider: id,
+          providers: { ...previous.providers, [id]: { ...profile, name } } });
+        setDrafts(prev => ({ ...prev, [id]: next.providers[id] }));
+        setSaved(next);
+        setNotice({ kind: 'ok', text: '已保存并启用。所有书签 AI 功能将使用此配置。' });
+      }
     } catch (error) {
-      setTestResult({ 
-        success: false, 
-        message: `连接测试失败: ${error instanceof Error ? error.message : '未知错误'}` 
-      });
+      if (!controller.signal.aborted) setNotice({ kind: 'error', text: error instanceof DOMException
+        ? '浏览器未能完成操作，请检查站点权限与本地存储。' : (error as Error).message + (task === 'list' ? ' 也可以手动填写模型 ID。' : '') });
     } finally {
-      setIsLoading(false);
+      clearTimeout(permissionHint);
+      if (current.current === controller) { setBusy(undefined); current.current = null; }
     }
-  };
+  }
 
-  const getProviderOptions = () => {
-    const options = Object.entries(PROVIDERS).map(([key, provider]) => (
-      <option key={key} value={key}>
-        {provider.name}
-      </option>
-    ));
-    options.push(<option key="custom" value="custom">自定义</option>);
-    return options;
-  };
+  function forget() {
+    if (saved.providers[id] && !confirm('删除这份配置及其本地密钥？其他服务商不受影响。')) return;
+    const previous = getLLMSettings();
+    delete previous.providers[id];
+    if (id === previous.selectedProvider) previous.selectedProvider = '';
+    try {
+      const next = saveLLMSettings(previous);
+      setSaved(next);
+      setDrafts(prev => { const copy = { ...prev }; delete copy[id]; return copy; });
+      select(next.selectedProvider);
+      setNotice({ kind: 'info', text: '已移除配置。' });
+    } catch { setNotice({ kind: 'error', text: '未能删除配置，请检查浏览器存储。' }); }
+  }
 
-  const getModelOptions = () => {
-    if (isCustomProvider) {
-      return [<option key="custom" value="custom">自定义</option>];
-    }
-    
-    const provider = PROVIDERS[settings.selectedProvider as ProviderKey];
-    if (!provider) return [];
-    
-    const options = provider.models.map(model => (
-      <option key={model.value} value={model.value}>
-        {model.label}
-      </option>
-    ));
-    options.push(<option key="custom" value="custom">自定义</option>);
-    return options;
-  };
-
-  const getProviderWebsiteUrl = () => {
-    if (isCustomProvider) return null;
-    const provider = PROVIDERS[settings.selectedProvider as ProviderKey];
-    return provider?.websiteUrl;
-  };
-
-  const getProviderName = () => {
-    if (isCustomProvider) return '自定义服务商';
-    const provider = PROVIDERS[settings.selectedProvider as ProviderKey];
-    return provider?.name;
-  };
-
-  return (
-    <div className="flex-1 flex flex-col">
-      <h2 className="text-xl font-bold mb-6">LLM 服务商设置</h2>
-      
-      {/* Gemini Nano Toggle */}
-      <div className="mb-6 pb-6 border-b border-gray-200">
-        <div className="flex items-center justify-between">
-          <label htmlFor="prioritizeGeminiNano" className="text-sm font-medium text-gray-700">
-            优先使用 Gemini Nano
-            <p className="text-xs text-gray-500 mt-1">
-              使用设备端 AI，速度更快且无需 API Key。
-              <a 
-                href="https://developer.chrome.com/docs/ai/prompt-api" 
-                target="_blank" 
-                rel="noopener noreferrer" 
-                className="text-blue-600 hover:underline ml-1"
-              >
-                (硬件要求)
-              </a>
-            </p>
-          </label>
-          {/* 开关样式与 GeneralSettings 保持一致；不可用时允许关闭但阻止开启 */}
-          <label className="relative inline-flex items-center cursor-pointer">
-            <input
-              type="checkbox"
-              name="prioritizeGeminiNano"
-              id="prioritizeGeminiNano"
-              checked={settings.prioritizeGeminiNano}
-              onChange={(e) => {
-                if (e.target.checked && geminiNanoStatus !== 'available') {
-                  // 不可用状态下阻止开启
-                  return;
-                }
-                handleToggleChange(e);
-              }}
-              className="sr-only peer"
-            />
-            <div className="w-11 h-6 bg-gray-200 rounded-full peer peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-black"></div>
-          </label>
-        </div>
-        <p className="text-xs text-gray-500 mt-2">
-          状态: <span className={`font-medium ${geminiNanoStatus === 'available' ? 'text-green-600' : 'text-gray-600'}`}>{geminiNanoStatus}</span>
+  const feedback = notice && <p ref={noticeRef} role="status" className={'model-notice ' + notice.kind}>{notice.text}</p>;
+  return <div className="model-settings">
+    <div className="flex items-center gap-2 mb-3">
+      <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 className="text-base font-semibold">当前模型</h2>
+        <p className="text-sm text-gray-600 break-anywhere" data-testid="active-model">
+          {activeModelName(saved)}
         </p>
       </div>
-
-      {/* Provider Selection */}
-      <div className="mb-6">
-        <label htmlFor="provider" className="block text-sm font-medium text-gray-700 mb-2">
-          服务商
-        </label>
-        <select
-          id="provider"
-          value={settings.selectedProvider}
-          onChange={handleProviderChange}
-          className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-black focus:border-black sm:text-sm"
-        >
-          <option value="">请选择服务商</option>
-          {getProviderOptions()}
-        </select>
-      </div>
-
-      {/* Custom API URL */}
-      {isCustomProvider && (
-        <div className="mb-6">
-          <label htmlFor="customApiUrl" className="block text-sm font-medium text-gray-700 mb-2">
-            API URL
-          </label>
-          <input
-            type="text"
-            id="customApiUrl"
-            name="customApiUrl"
-            value={settings.customApiUrl || ''}
-            onChange={handleInputChange}
-            placeholder="https://api.example.com/v1/chat/completions"
-            className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-black focus:border-black sm:text-sm"
-          />
-        </div>
-      )}
-
-      {/* Model Selection */}
-      {settings.selectedProvider && (
-        <div className="mb-6">
-          <label htmlFor="model" className="block text-sm font-medium text-gray-700 mb-2">
-            模型
-          </label>
-          <select
-            id="model"
-            value={settings.selectedModel}
-            onChange={handleModelChange}
-            className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-black focus:border-black sm:text-sm"
-          >
-            <option value="">请选择模型</option>
-            {getModelOptions()}
+      <span className="scope-pill">{localOnly ? '仅本地' : isDraft ? '编辑中 · 尚未启用' : saved.selectedProvider ? 'API 已启用' : '未设置'}</span>
+    </div>
+    <LocalModelSettings enabled={localOnly} onChange={toggleLocal} />
+    {!localOnly && <>
+      <fieldset disabled={!!busy} className="model-fields">
+        <div className="field full">
+          <div className="field-label">
+            <label htmlFor="provider">服务商</label>
+            <button type="button" className="text-link" onClick={() => select('custom')}>＋ 自定义接口</button>
+          </div>
+          <select id="provider" value={id} onChange={event => select(event.target.value)}>
+            <option value="">请选择服务商</option>
+            {Object.entries(PROVIDERS).map(([key, value]) =>
+              <option key={key} value={key}>{value.name}{saved.providers[key] ? ' · 已保存' : ''}</option>)}
+            {custom.map((key, i) => <option key={key} value={key}>
+              {drafts[key].name || '自定义接口 ' + (i + 1)}{saved.providers[key] ? ' · 已保存' : ' · 草稿'}
+            </option>)}
+            <option value="custom">＋ 新建自定义接口</option>
           </select>
         </div>
-      )}
-
-      {/* Custom Model */}
-      {isCustomModel && (
-        <div className="mb-6">
-          <label htmlFor="customModel" className="block text-sm font-medium text-gray-700 mb-2">
-            自定义模型
-          </label>
-          <input
-            type="text"
-            id="customModel"
-            name="customModel"
-            value={settings.customModel || ''}
-            onChange={handleInputChange}
-            placeholder="gpt-4, claude-3-opus, 等"
-            className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-black focus:border-black sm:text-sm"
-          />
-        </div>
-      )}
-
-      {/* API Key */}
-      {settings.selectedProvider && (
-        <div className="mb-6">
-          <label htmlFor="apiKey" className="block text-sm font-medium text-gray-700 mb-2">
-            API Key
-          </label>
-          <div className="relative">
-            <input
-              type={showApiKey ? 'text' : 'password'}
-              id="apiKey"
-              name="apiKey"
-              value={settings.apiKey}
-              onChange={handleInputChange}
-              className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:ring-black focus:border-black sm:text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => setShowApiKey(!showApiKey)}
-              className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-500"
-            >
-              <span className="material-symbols-outlined icon-linear">
-                {showApiKey ? 'visibility_off' : 'visibility'}
-              </span>
-            </button>
+        {id && <>
+          {!preset && <div className="field">
+            <label htmlFor="profile-name">名称（选填）</label>
+            <input id="profile-name" value={profile.name} placeholder="例如，公司网关"
+              onChange={event => edit({ name: event.target.value })} maxLength={80} />
+          </div>}
+          {(!preset || id === 'openai') && <div className={preset ? 'field full' : 'field'}>
+            <label htmlFor="protocol">接口协议</label>
+            <select id="protocol" value={profile.protocol}
+              onChange={event => edit({ protocol: event.target.value as Protocol })}>
+              {Object.entries(PROTOCOLS).filter(([key]) => !preset || key === profile.protocol || (id === 'openai' && key !== 'messages'))
+                .map(([key, value]) => <option key={key} value={key}>{value.name}</option>)}
+            </select>
+          </div>}
+          {!preset && <div className="field full">
+            <div className="field-label">
+              <label htmlFor="customApiUrl">{profile.exactUrl ? '完整请求地址' : 'API 基础地址'}</label>
+              <label className="check"><input type="checkbox" checked={profile.exactUrl}
+                onChange={event => edit({ exactUrl: event.target.checked })} />原样使用地址</label>
+            </div>
+            <input type="url" id="customApiUrl" value={profile.baseUrl} autoComplete="off" spellCheck={false}
+              placeholder={'https://api.example.com/v1' + (profile.exactUrl ? PROTOCOLS[profile.protocol].path : '')}
+              onChange={event => edit({ baseUrl: event.target.value })} />
+          </div>}
+          {target ? <p className="full endpoint-preview">
+            {preset && id !== 'openai' ? PROTOCOLS[profile.protocol].name : '请求地址'} · <code>{target.url}</code></p> :
+            <p className="full endpoint-preview">{profile.exactUrl ? '请填写完整的模型请求地址，不会自动追加路径。' :
+              '填写 HTTPS 地址或本机地址，例如 http://localhost:11434/v1。'}</p>}
+          <div className="field full">
+            <div className="field-label">
+              <label htmlFor="apiKey">API Key{target?.local && '（本机可留空）'}</label>
+              {preset && <a className="text-link" href={preset.websiteUrl} target="_blank" rel="noopener noreferrer">
+                {target?.local ? '服务说明' : '获取密钥'} ↗</a>}
+            </div>
+            <div className="relative">
+              <input id="apiKey" type={visible ? 'text' : 'password'} value={profile.apiKey}
+                autoComplete="off" spellCheck={false} style={{ paddingRight: '4rem' }}
+                onChange={event => edit({ apiKey: event.target.value })} />
+              <button className="absolute inset-y-0 right-3 text-gray-600 text-xs" type="button"
+                onClick={() => setVisible(!visible)}>{visible ? '隐藏' : '显示'}</button>
+            </div>
           </div>
-          {!isCustomProvider && getProviderWebsiteUrl() && (
-            <p className="mt-2 text-xs text-gray-500">
-              从{' '}
-              <a
-                href={getProviderWebsiteUrl()!}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-600 hover:underline"
-              >
-                {getProviderName()}官网
-              </a>{' '}
-              获取您的 API 密钥。
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* Test Result */}
-      {testResult && (
-        <div className={`mb-6 p-3 rounded-md ${testResult.success ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-          {testResult.message}
-        </div>
-      )}
-
-      {/* Action Buttons */}
-      <div className="flex justify-end space-x-3 pt-4 border-t border-gray-200 mt-auto">
-        <button
-          onClick={handleTest}
-          disabled={!settings.selectedProvider || !settings.apiKey || isLoading}
-          className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-full hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isLoading ? '测试中...' : '测试连接'}
+          <div className="field full">
+            <div className="field-label">
+              <label htmlFor="model">模型 ID</label>
+              {models.length ? <button className="text-link" onClick={() => { setModels([]); setNotice(undefined); }}>手动填写</button> :
+                <button className="text-link" onClick={() => run('list')}>{busy === 'list' ? '获取中…' : '获取模型列表'}</button>}
+            </div>
+            {models.length ? <>
+              {models.length > 8 && <input type="search" aria-label="筛选模型" value={filter}
+                placeholder={'在 ' + models.length + ' 个模型中搜索'} onChange={event => setFilter(event.target.value)} />}
+              <select id="model" aria-label="可用模型" value={profile.model} onChange={event => edit({ model: event.target.value })}>
+                <option value="">{matching.length ? '从 ' + matching.length + ' 个模型中选择' : '没有匹配的模型'}</option>
+                {profile.model && !matching.includes(profile.model) && <option value={profile.model}>{profile.model}（当前填写）</option>}
+                {matching.map(model => <option key={model} value={model}>{model}</option>)}
+              </select>
+              {filter && <p className="text-xs text-gray-600" role="status">{matching.length ? '匹配 ' + matching.length + ' 个模型' : '没有找到匹配项，可换个关键词或手动填写。'}</p>}
+            </> : <>
+              <input id="model" list="model-ids" value={profile.model} autoComplete="off" spellCheck={false}
+                placeholder={choices.length ? '选择或输入模型 ID' : '输入模型 ID，或从接口获取'}
+                onChange={event => edit({ model: event.target.value })} />
+              <datalist id="model-ids">{choices.map(model => <option key={model} value={model} />)}</datalist>
+            </>}
+          </div>
+          <label className="check full"><input type="checkbox" checked={profile.stream}
+            onChange={event => edit({ stream: event.target.checked })} />启用流式响应（不支持时可关闭）</label>
+        </>}
+      </fieldset>
+      {id ? <p className="model-help">密钥以明文保存在本机扩展中，不随书签导出。整理时会发送相关标题、网址、标签和目录。测试只发一条短指令，可能计费。</p> :
+        <p className="model-help">选择服务商或添加兼容接口，测试连接后保存并启用。搜索和收藏无需配置模型。</p>}
+    </>}
+    {(localOnly || !id) && feedback}
+    {!localOnly && id && <div className="model-footer">
+      {feedback}
+      <div className="model-actions">
+      {busy ? <button className="secondary-btn" onClick={() => reset(false)}>取消</button> :
+        (saved.providers[id] || !preset) && <button className="text-red-700 text-sm" onClick={forget}>
+          {saved.providers[id] ? '删除配置' : '丢弃草稿'}
+        </button>}
+      <div className="flex gap-2 flex-wrap ml-auto">
+        <button disabled={!!busy} className="secondary-btn" onClick={() => run('test')}>
+          {busy === 'test' ? '测试中…' : '测试连接'}
         </button>
-        <button
-          onClick={handleSave}
-          className="px-4 py-2 text-sm font-medium text-white bg-black border border-transparent rounded-full hover:bg-gray-800"
-        >
-          保存
+        <button disabled={!!busy} className="primary-btn" onClick={() => run('save')}>
+          {busy === 'save' ? '保存中…' : '保存并启用'}
         </button>
       </div>
-    </div>
-  );
-};
-
-export default LLMSettings;
+      </div>
+    </div>}
+  </div>;
+}

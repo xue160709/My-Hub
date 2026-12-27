@@ -1,21 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useDismissMenu } from '../../../hooks/useDismissMenu';
+import { Icon } from '../../../components/Icon';
+import React, { useState, useRef } from 'react';
 
-const useClickOutside = (ref: React.RefObject<any>, handler: () => void) => {
-  useEffect(() => {
-    const listener = (event: MouseEvent | TouchEvent) => {
-      if (!ref.current || ref.current.contains(event.target as Node)) {
-        return;
-      }
-      handler();
-    };
-    document.addEventListener('mousedown', listener);
-    document.addEventListener('touchstart', listener);
-    return () => {
-      document.removeEventListener('mousedown', listener);
-      document.removeEventListener('touchstart', listener);
-    };
-  }, [ref, handler]);
-};
 
 interface Action {
   label: string;
@@ -28,11 +14,13 @@ interface ItemCardProps {
   href: string;
   title: string;
   hostname: string;
-  faviconUrl: string;
+  faviconUrl?: string;
   type?: 'history' | 'bookmark';
 
   // 扩展元数据 (替代旧的 badges)
   timeLabel?: string;      // 格式化后的时间字符串，如 "2小时前"
+  visitDays?: number;
+  onOpen?: () => void;
   visitCount?: number;     // 访问次数
   device?: string;         // 设备名称，如 "Laptop"
 
@@ -54,6 +42,8 @@ export const ItemCard: React.FC<ItemCardProps> = ({
   tags,
   timeLabel,
   visitCount,
+  visitDays,
+  onOpen,
   device,
   actions,
   isMultiSelectMode = false,
@@ -61,9 +51,12 @@ export const ItemCard: React.FC<ItemCardProps> = ({
   onSelect,
 }) => {
   const [showActions, setShowActions] = useState(false);
+  const [failedIcon, setFailedIcon] = useState<string>();
+  // Extension pages can use Chrome's favicon store without contacting a third-party icon service.
+  const icon = faviconUrl || (location.protocol === 'chrome-extension:' && /^https?:\/\//i.test(href)
+    ? chrome.runtime.getURL('/_favicon/') + '?pageUrl=' + encodeURIComponent(href) + '&size=32' : '');
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const wrapperRef = useRef<HTMLDivElement>(null);
-  useClickOutside(dropdownRef, () => setShowActions(false));
+  useDismissMenu(dropdownRef, showActions, setShowActions);
 
   const handleWrapperClick = (e: React.MouseEvent<HTMLDivElement>) => {
     // Don't navigate if clicking on an interactive element
@@ -77,6 +70,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({
     if (isMultiSelectMode) {
       onSelect?.();
     } else {
+      if (onOpen) return onOpen();
       window.open(href, '_blank', 'noopener,noreferrer');
     }
   };
@@ -85,46 +79,48 @@ export const ItemCard: React.FC<ItemCardProps> = ({
   if (timeLabel) {
     metadataElements.push(
       <div key="time" className="flex items-center">
-        {/* <span className="material-symbols-outlined icon-linear text-sm mr-1.5">schedule</span> */}
+        {/* <Icon name="schedule" className="mr-2" /> */}
         <span>{timeLabel}</span>
       </div>
     );
   }
+  if (visitDays !== undefined) metadataElements.push(<span key="days">{visitDays} 天</span>);
   if (visitCount !== undefined) {
-    metadataElements.push(<span key="visits">{`${visitCount} days`}</span>);
+    metadataElements.push(<span key="visits">{`${visitCount} 次访问`}</span>);
   }
   if (device) {
     metadataElements.push(<span key="device">{device}</span>);
   }
 
-  const actionMenu = actions && (
-    <div className="absolute top-2 right-2 z-10">
+  const actionMenu = !isMultiSelectMode && !!actions?.length && (
+    <div ref={dropdownRef} className="absolute top-2 right-2">
       <button
+        aria-expanded={showActions}
+        aria-label={'更多操作 · ' + title}
         onClick={e => {
           e.stopPropagation();
           setShowActions(!showActions);
         }}
-        className={`p-2 rounded-full transition-opacity ${isMultiSelectMode ? 'opacity-0' : 'opacity-0 group-hover:opacity-100 hover:bg-gray-100'}`}
-        disabled={isMultiSelectMode}
+        className="p-2 rounded-full transition-opacity opacity-0 focus-visible:opacity-100 group-hover:opacity-100 hover:bg-gray-100"
       >
-        <span className="material-symbols-outlined icon-linear text-lg">more_vert</span>
+        <Icon name="more" />
       </button>
       {showActions && (
-        <div ref={dropdownRef} className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg z-20 border">
+        <div className="absolute right-0 mt-1 w-44 bg-white rounded-xl shadow-lg z-20 border border-gray-200">
           <div className="py-1">
             {actions.map(action => (
-              <div
+              <button
                 key={action.label}
                 onClick={e => {
                   e.stopPropagation();
                   action.onClick();
                   setShowActions(false);
                 }}
-                className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
+                className="flex w-full items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer"
               >
-                <span className="material-symbols-outlined icon-linear text-lg mr-3">{action.icon}</span>
+                <Icon name={action.icon} size={16} className="mr-2" />
                 {action.label}
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -134,17 +130,15 @@ export const ItemCard: React.FC<ItemCardProps> = ({
 
   return (
     <div
-      ref={wrapperRef}
       onClick={handleWrapperClick}
-      className={`card relative flex flex-col p-4 no-underline group transition-all duration-200 min-h-[120px] ${
-        isMultiSelectMode ? 'cursor-pointer' : 'hover:!shadow-xl cursor-pointer'
-      } ${isSelected ? 'bg-blue-50 border-blue-200 shadow-inner' : ''}`}
-      style={{ borderRadius: '20px' }}
+      className={`card relative flex flex-col p-4 no-underline group transition-all duration-200 min-h-[120px] cursor-pointer ${isSelected ? 'selected' : ''}`}
+      tabIndex={isMultiSelectMode ? -1 : 0}
+      onKeyDown={event => { if (event.key === 'Enter' && event.target === event.currentTarget) event.currentTarget.click(); }}
     >
       {isMultiSelectMode && (
         <div className="absolute top-4 left-4 z-10" onClick={e => e.stopPropagation()}>
            <input
-            type="checkbox"
+            type="checkbox" aria-label={'选择 ' + title}
             checked={isSelected}
             onChange={onSelect}
             className="h-5 w-5 rounded border-gray-300 text-black focus:ring-black cursor-pointer accent-black"
@@ -153,8 +147,12 @@ export const ItemCard: React.FC<ItemCardProps> = ({
       )}
 
       {/* -- Header -- */}
-      <div className={`flex items-start ${isMultiSelectMode ? 'pl-8' : ''}`}>
-        <img alt={`${title} favicon`} className="w-6 h-6 mr-3 mt-1 flex-shrink-0 avatar-flat" src={faviconUrl} />
+      <div className={`flex items-start pr-6 ${isMultiSelectMode ? 'pl-8' : ''}`}>
+        {icon && icon !== failedIcon
+          ? <img alt="" loading="lazy" onError={() => setFailedIcon(icon)} className="w-6 h-6 mr-3 mt-1 shrink-0" src={icon} />
+          : <span aria-hidden="true" className="w-6 h-6 mr-3 mt-1 shrink-0 rounded-md grid place-items-center bg-slate-100 text-slate-600 font-semibold">
+              {Array.from(hostname.replace(/^www\./, '') || title)[0]?.toUpperCase() || '·'}
+            </span>}
         <div className="min-w-0 flex-1">
           <h3 className="font-semibold text-main text-sm leading-tight line-clamp-2" title={title}>
             {title}

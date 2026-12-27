@@ -18,6 +18,7 @@ interface LanguageModel {
 
 interface LanguageModelCreateOptions {
   signal?: AbortSignal;
+  monitor?: (monitor: { addEventListener(type: "downloadprogress", listener: (event: ProgressEvent) => void): void }) => void;
   topK?: number;
   temperature?: number;
   initialPrompts?: any[];
@@ -33,7 +34,7 @@ interface LanguageModelParams {
 }
 
 interface LanguageModelSession {
-  prompt(messages: any[], options?: { signal?: AbortSignal }): Promise<string>;
+  prompt(messages: string | any[], options?: { signal?: AbortSignal; responseConstraint?: object }): Promise<string>;
   promptStreaming(messages: any[], options?: { signal?: AbortSignal }): AsyncIterable<string>;
   destroy(): void;
   inputUsage: number;

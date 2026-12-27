@@ -1,151 +1,79 @@
-import { LLMSettings, ProviderConfig } from '../types/llm';
-import { PROVIDERS, ProviderKey } from '../data/models';
+import type { LLMSettings, ProviderConfig } from '../types/llm';
+import { newProfile, PROVIDERS, PROTOCOLS } from '../data/models';
 
-const SETTINGS_KEY = 'llm_settings';
+export const SETTINGS_KEY = 'llm_settings';
+const text = (input: unknown) => typeof input === 'string' ? input.trim() : '';
 
-// 初始化默认设置
-function getDefaultSettings(): LLMSettings {
-  const providers: Record<string, ProviderConfig> = {};
-  
-  // 从 PROVIDERS 初始化默认配置
-  Object.entries(PROVIDERS).forEach(([key, provider]) => {
-    providers[key] = {
-      name: provider.name,
-      baseUrl: provider.baseUrl,
-      websiteUrl: provider.websiteUrl,
-      apiKey: '',
-      selectedModel: '',
-      models: provider.models,
-    };
-  });
+export function normalizeSettings(raw: unknown): LLMSettings {
+  const settings: LLMSettings = { version: 2, prioritizeGeminiNano: false, selectedProvider: '', providers: {} };
+  if (!raw || typeof raw !== 'object') return settings;
+  const data = raw as Record<string, unknown>;
+  settings.prioritizeGeminiNano = data.prioritizeGeminiNano === true;
+  const selected = text(data.selectedProvider);
+  const stored = (data.providers && typeof data.providers === 'object' ? data.providers : {}) as Record<string, Partial<ProviderConfig>>;
+  const saved = settings.providers;
+  if (data.version === 2) {
+    for (const [id, profile] of Object.entries(stored)) {
+      if (!profile || !(Object.hasOwn(PROVIDERS, id) || id.startsWith('custom:'))) continue;
+      const defaults = newProfile(id);
+      saved[id] = {
+        name: defaults.name || text(profile.name),
+        baseUrl: defaults.baseUrl || text(profile.baseUrl),
+        protocol: profile.protocol && Object.hasOwn(PROTOCOLS, profile.protocol) ? profile.protocol : defaults.protocol,
+        exactUrl: !defaults.baseUrl && profile.exactUrl === true,
+        apiKey: text(profile.apiKey), model: text(profile.model), stream: profile.stream !== false,
+      };
+    }
+    if (Object.hasOwn(saved, selected)) settings.selectedProvider = selected;
+    return settings;
+  }
 
-  return {
-    prioritizeGeminiNano: false,
-    selectedProvider: '',
-    selectedModel: '',
-    apiKey: '',
-    customApiUrl: '',
-    customModel: '',
-    providers,
-  };
+  // Legacy settings stored the active values twice and keyed custom profiles by URL.
+  // Keep the exact endpoint used by the previous version, including nonstandard paths.
+  function legacy(value: unknown) {
+    const config = (value ?? {}) as Record<string, unknown>;
+    const model = text(config.selectedModel);
+    return { apiKey: text(config.apiKey), model: model && model !== 'custom' ? model : text(config.customModel) };
+  }
+  const active = legacy(data);
+  function migrate(id: string, old: unknown, current: boolean, url?: string) {
+    const prior = legacy(old);
+    const apiKey = (current && active.apiKey) || prior.apiKey;
+    const model = (current && active.model) || prior.model;
+    if (!current && !apiKey && !model) return;
+    saved[id] = { ...newProfile(id), apiKey, model };
+    if (url) {
+      const name = (() => { try { return new URL(url).host; } catch { return '自定义接口'; } })();
+      Object.assign(saved[id], { name, baseUrl: url, exactUrl: true });
+    }
+    if (current) settings.selectedProvider = id;
+  }
+  for (const id of Object.keys(PROVIDERS)) {
+    if (stored[id] || selected === id) migrate(id, stored[id], selected === id);
+  }
+  const currentUrl = selected === 'custom' ? text(data.customApiUrl) : '';
+  const urls = new Set(Object.keys(stored).filter(key => /^https?:\/\//i.test(key)));
+  if (currentUrl) urls.add(currentUrl);
+  let index = 0;
+  for (const url of urls) migrate('custom:legacy-' + ++index, stored[url], currentUrl === url, url);
+  return settings;
 }
 
-// 从 localStorage 加载设置
 export function getLLMSettings(): LLMSettings {
-  const data = localStorage.getItem(SETTINGS_KEY);
-  
-  if (data) {
-    try {
-      const parsed = JSON.parse(data);
-      // 合并默认设置和用户设置，确保新增的配置项存在
-      const defaultSettings = getDefaultSettings();
-      return {
-        ...defaultSettings,
-        ...parsed,
-        providers: {
-          ...defaultSettings.providers,
-          ...parsed.providers,
-        },
-      };
-    } catch (error) {
-      console.error('Failed to parse LLM settings:', error);
-      return getDefaultSettings();
-    }
-  }
-  
-  return getDefaultSettings();
+  try { return normalizeSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null')); }
+  catch { return normalizeSettings(null); }
 }
 
-// 保存设置到 localStorage
-export function saveLLMSettings(settings: LLMSettings): void {
-  // 更新当前选中提供商的配置
-  if (settings.selectedProvider && settings.selectedProvider !== 'custom') {
-    const providerKey = settings.selectedProvider as ProviderKey;
-    if (settings.providers[providerKey]) {
-      settings.providers[providerKey] = {
-        ...settings.providers[providerKey],
-        apiKey: settings.apiKey,
-        selectedModel: settings.selectedModel,
-        customModel: settings.customModel,
-      };
-    }
-  }
-
-  // 如果是自定义提供商，将其添加到 providers 中
-  if (settings.selectedProvider === 'custom' && settings.customApiUrl) {
-    const customKey = settings.customApiUrl;
-    settings.providers[customKey] = {
-      name: '自定义',
-      baseUrl: settings.customApiUrl,
-      apiKey: settings.apiKey,
-      selectedModel: settings.selectedModel,
-      customModel: settings.customModel,
-      models: [],
-    };
-  }
-
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+export function saveLLMSettings(settings: LLMSettings) {
+  const normalized = normalizeSettings(settings);
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(normalized));
+  return normalized;
 }
 
-// 测试 LLM 连接
-export async function testLLMConnection(settings: LLMSettings): Promise<void> {
-  let baseUrl = '';
-  let apiKey = settings.apiKey;
-  let model = settings.selectedModel === 'custom' ? settings.customModel : settings.selectedModel;
-
-  if (settings.selectedProvider === 'custom') {
-    baseUrl = settings.customApiUrl || '';
-  } else {
-    const provider = PROVIDERS[settings.selectedProvider as ProviderKey];
-    if (!provider) {
-      throw new Error('未选择有效的服务商');
-    }
-    baseUrl = provider.baseUrl;
-  }
-
-  if (!baseUrl) {
-    throw new Error('API URL 不能为空');
-  }
-
-  if (!apiKey) {
-    throw new Error('API Key 不能为空');
-  }
-
-  if (!model) {
-    throw new Error('模型不能为空');
-  }
-
-  try {
-    const response = await fetch(baseUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: model,
-        messages: [{ role: 'user', content: '测试连接' }],
-        max_tokens: 10,
-        stream: false,
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`API 请求失败: ${response.status} - ${errorText}`);
-    }
-
-    // 如果请求成功，说明连接正常
-    const result = await response.json();
-    if (!result.choices || result.choices.length === 0) {
-      throw new Error('API 响应格式异常');
-    }
-  } catch (error) {
-    if (error instanceof TypeError && error.message.includes('fetch')) {
-      throw new Error('网络连接失败，请检查 API URL 是否正确');
-    }
-    throw error;
-  }
+export function activeModelName(settings = getLLMSettings()) {
+  if (settings.prioritizeGeminiNano) return 'Chrome 本地模型';
+  const profile = settings.providers[settings.selectedProvider];
+  return profile?.model ? profile.name + ' · ' + profile.model : '尚未配置模型';
 }
 
 // 从 LLM 输出中提取 JSON 字符串（兼容 ```json 代码块与带前后杂讯的文本）
@@ -158,19 +86,12 @@ export function extractJsonString(text: string): string | null {
     JSON.parse(trimmed);
     return trimmed;
   } catch {}
-  const start = trimmed.indexOf('{');
-  const end = trimmed.lastIndexOf('}');
-  if (start !== -1 && end !== -1 && end > start) {
+  // Start with the outer container. In a one-item batch, the inner object is also valid JSON.
+  const candidates = ['{}', '[]'].map(pair => ({
+    start: trimmed.indexOf(pair[0]), end: trimmed.lastIndexOf(pair[1]),
+  })).filter(({ start, end }) => start >= 0 && end > start).sort((a, b) => a.start - b.start);
+  for (const { start, end } of candidates) {
     const slice = trimmed.slice(start, end + 1);
-    try {
-      JSON.parse(slice);
-      return slice;
-    } catch {}
-  }
-  const arrStart = trimmed.indexOf('[');
-  const arrEnd = trimmed.lastIndexOf(']');
-  if (arrStart !== -1 && arrEnd !== -1 && arrEnd > arrStart) {
-    const slice = trimmed.slice(arrStart, arrEnd + 1);
     try {
       JSON.parse(slice);
       return slice;

@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { EnhancedBookmark, BookmarkOrganization } from '../../../types/bookmarks';
-import { getAllBookmarkTags, addBookmarkTag, deleteBookmarkTag, batchUpdateTags, getBookmarkTag } from '../../../db/indexedDB';
+import { getAllBookmarkTags, addBookmarkTag, deleteBookmarkTag, appendBookmarkTags } from '../../../db/indexedDB';
 import { SortOrder } from '../types';
-import { applyNewBookmarkTree, GeneratedNode } from '../utils';
+import { applyFolderPlan, type FolderPlan } from '../../../lib/folderPlan';
 
 const STORAGE_KEY = 'bookmark_sort_order';
 const DEFAULT_SORT_ORDER: SortOrder = { key: 'dateAdded', order: 'desc' };
@@ -42,31 +42,6 @@ const mergeTagsIntoBookmarks = (
     }
     return enhancedNode;
   });
-};
-
-const addHistoryDataRecursively = async (nodes: EnhancedBookmark[]): Promise<EnhancedBookmark[]> => {
-  return Promise.all(
-    nodes.map(async node => {
-      const processedNode: EnhancedBookmark = { ...node };
-
-      if (node.url) {
-        try {
-          const visits = await chrome.history.getVisits({ url: node.url });
-          if (visits && visits.length > 0) {
-            processedNode.dateLastUsed = visits[0].visitTime;
-          }
-        } catch (e) {
-          // It can fail for URLs like chrome://newtab/, which is fine.
-        }
-      }
-
-      if (node.children) {
-        processedNode.children = await addHistoryDataRecursively(node.children);
-      }
-
-      return processedNode;
-    })
-  );
 };
 
 const sortBookmarksRecursively = (
@@ -116,10 +91,10 @@ const sortBookmarksRecursively = (
 };
 
 export function useBookmarks() {
-  const [bookmarks, setBookmarks] = useState<EnhancedBookmark[]>([]);
   const [loading, setLoading] = useState(true);
   const [sortOrder, setSortOrder] = useState<SortOrder>(getSortOrderFromStorage);
   const [rawBookmarks, setRawBookmarks] = useState<EnhancedBookmark[]>([]);
+  const bookmarks = useMemo(() => sortBookmarksRecursively(rawBookmarks, sortOrder), [rawBookmarks, sortOrder]);
   // 多选模式状态管理
   const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
   const [selectedBookmarkIds, setSelectedBookmarkIds] = useState<string[]>([]);
@@ -130,33 +105,31 @@ export function useBookmarks() {
     isBulkUpdatingRef.current = isBulkUpdating;
   }, [isBulkUpdating]);
 
+  const fetchId = useRef(0);
   const fetchData = useCallback(async () => {
-    setLoading(true);
+    const id = ++fetchId.current;
     try {
-      const bookmarkTree = await chrome.bookmarks.getTree();
-      const allTags = await getAllBookmarkTags();
+      const [bookmarkTree, allTags] = await Promise.all([chrome.bookmarks.getTree(), getAllBookmarkTags()]);
       // 使用 URL 作为主键构建映射表
       const tagsMap = new Map(allTags.map(bt => [bt.url, bt.tags]));
 
       const mergedBookmarks = mergeTagsIntoBookmarks(bookmarkTree[0].children || [], tagsMap);
-      const bookmarksWithHistory = await addHistoryDataRecursively(mergedBookmarks);
-      console.log('Processed bookmarks data:', JSON.stringify(bookmarksWithHistory, null, 2));
-      setRawBookmarks(bookmarksWithHistory);
+      // Chrome includes dateLastUsed in the tree. Avoid a history request per bookmark.
+      if (id === fetchId.current) setRawBookmarks(mergedBookmarks);
     } catch (error) {
       console.error('Error fetching bookmarks:', error);
-      setRawBookmarks([]);
     } finally {
-      setLoading(false);
+      if (id === fetchId.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     fetchData();
 
+    let timer: ReturnType<typeof setTimeout>;
     const listener = () => {
-      if (!isBulkUpdatingRef.current) {
-        fetchData();
-      }
+      clearTimeout(timer);
+      if (!isBulkUpdatingRef.current) timer = setTimeout(fetchData, 75);
     };
     chrome.bookmarks.onChanged.addListener(listener);
     chrome.bookmarks.onCreated.addListener(listener);
@@ -164,17 +137,14 @@ export function useBookmarks() {
     chrome.bookmarks.onRemoved.addListener(listener);
 
     return () => {
+      clearTimeout(timer);
+      fetchId.current++;
       chrome.bookmarks.onChanged.removeListener(listener);
       chrome.bookmarks.onCreated.removeListener(listener);
       chrome.bookmarks.onMoved.removeListener(listener);
       chrome.bookmarks.onRemoved.removeListener(listener);
     };
   }, [fetchData]);
-
-  useEffect(() => {
-    const sorted = sortBookmarksRecursively(rawBookmarks, sortOrder);
-    setBookmarks(sorted);
-  }, [rawBookmarks, sortOrder]);
 
   const updateSortOrder = useCallback((newSortOrder: SortOrder) => {
     setSortOrderInStorage(newSortOrder);
@@ -187,8 +157,7 @@ export function useBookmarks() {
     const bookmarkUrl = bookmarkNodes[0]?.url;
     
     if (!bookmarkUrl) {
-      console.error('Cannot update tags: bookmark URL not found for id:', id);
-      return;
+      throw new Error('未找到书签网址。');
     }
     
     if (tags.length > 0) {
@@ -214,12 +183,7 @@ export function useBookmarks() {
   };
 
   const updateBookmark = async (id: string, changes: { title?: string, url?: string }) => {
-    try {
-      await chrome.bookmarks.update(id, changes);
-      // Listener will auto-refresh
-    } catch (error) {
-      console.error(`Error updating bookmark ${id}:`, error);
-    }
+    await chrome.bookmarks.update(id, changes);
   };
 
   // 文件夹管理函数
@@ -267,62 +231,28 @@ export function useBookmarks() {
   };
 
   const moveBookmark = async (id: string, newParentId: string) => {
-    try {
-      await chrome.bookmarks.move(id, { parentId: newParentId });
-      // Listener will auto-refresh
-    } catch (error) {
-      console.error(`Error moving bookmark ${id}:`, error);
-    }
+    await chrome.bookmarks.move(id, { parentId: newParentId });
   };
 
   // 批量操作函数
   const moveBookmarks = async (ids: string[], targetParentId: string) => {
+    isBulkUpdatingRef.current = true;
     setIsBulkUpdating(true);
     try {
-      for (const id of ids) {
-        await chrome.bookmarks.move(id, { parentId: targetParentId });
-      }
-      await fetchData();
-    } catch (error) {
-      console.error(`Error moving bookmarks:`, error);
+      for (const id of ids) await chrome.bookmarks.move(id, { parentId: targetParentId });
     } finally {
+      isBulkUpdatingRef.current = false;
       setIsBulkUpdating(false);
+      await fetchData();
     }
   };
 
   const addTagsToBookmarks = async (ids: string[], tags: string[]) => {
-    try {
-      const { batchUpdateTags } = await import('../../../db/indexedDB');
-      const updates = await Promise.all(
-        ids.map(async (id) => {
-          // 获取书签的 URL
-          const bookmarkNodes = await chrome.bookmarks.get(id);
-          const bookmarkUrl = bookmarkNodes[0]?.url;
-          
-          if (!bookmarkUrl) {
-            console.error('Cannot add tags: bookmark URL not found for id:', id);
-            return null;
-          }
-          
-          const { getBookmarkTag } = await import('../../../db/indexedDB');
-          const existingTag = await getBookmarkTag(bookmarkUrl);
-          const existingTags = existingTag?.tags || [];
-          const newTags = [...new Set([...existingTags, ...tags])];
-          return { url: bookmarkUrl, tags: newTags };
-        })
-      );
-      
-      // 过滤掉 null 值
-      const validUpdates = updates.filter(update => update !== null) as { url: string; tags: string[] }[];
-      
-      if (validUpdates.length > 0) {
-        await batchUpdateTags(validUpdates);
-      }
-      
-      await fetchData(); // Re-fetch to update state
-    } catch (error) {
-      console.error(`Error adding tags to bookmarks:`, error);
-    }
+    if (!ids.length || !tags.length) return;
+    const nodes = await chrome.bookmarks.get([ids[0], ...ids.slice(1)]);
+    const rows = nodes.flatMap(node => node.url ? [{ url: node.url, tags }] : []);
+    await appendBookmarkTags(rows);
+    await fetchData();
   };
 
   const deleteBookmarks = async (ids:string[]) => {
@@ -339,62 +269,51 @@ export function useBookmarks() {
     }
   };
 
-  const applyBookmarkOrganization = async (tree: GeneratedNode[]) => {
+  const applyBookmarkOrganization = async (tree: FolderPlan[]) => {
+    isBulkUpdatingRef.current = true;
     setIsBulkUpdating(true);
     try {
-      await applyNewBookmarkTree(tree);
-      await fetchData();
-    } catch (error) {
-      console.error('Error applying bookmark organization:', error);
-      // Optionally re-throw or handle error state here
+      await applyFolderPlan(tree);
     } finally {
+      isBulkUpdatingRef.current = false;
       setIsBulkUpdating(false);
+      await fetchData();
     }
   };
 
   const applyBookmarkOrganizationBatch = async (plan: BookmarkOrganization[]) => {
+    if (!plan.length) return;
+    isBulkUpdatingRef.current = true;
     setIsBulkUpdating(true);
     try {
-      const tagUpdates: { url: string; tags: string[] }[] = [];
-      const moveOperations: { bookmarkId: string; newParentId: string }[] = [];
-
+      const ids = new Set<string>();
+      for (const entry of plan) {
+        ids.add(entry.bookmarkId);
+        if (entry.newParentId) ids.add(entry.newParentId);
+      }
+      const [first, ...rest] = ids;
+      const live = await chrome.bookmarks.get([first, ...rest]);
+      const byId = new Map(live.map(node => [node.id, node]));
+      const updates: { url: string; tags: string[] }[] = [];
       for (const item of plan) {
-        if (item.tags && item.url) {
-          tagUpdates.push({ url: item.url, tags: item.tags });
+        const bookmark = byId.get(item.bookmarkId);
+        if (!item.url || bookmark?.url !== item.url || bookmark.unmodifiable) {
+          throw new Error('书签已变化，请重新生成建议。');
         }
         if (item.newParentId) {
-          moveOperations.push({ bookmarkId: item.bookmarkId, newParentId: item.newParentId });
+          const target = byId.get(item.newParentId);
+          if (!target || target.url || target.unmodifiable) throw new Error('目标文件夹已变化，请重新生成建议。');
+        }
+        if (item.tags?.length) updates.push({ url: item.url, tags: item.tags });
+      }
+      for (const { bookmarkId, newParentId } of plan) {
+        if (newParentId && byId.get(bookmarkId)?.parentId !== newParentId) {
+          await chrome.bookmarks.move(bookmarkId, { parentId: newParentId });
         }
       }
-
-      if (tagUpdates.length > 0) {
-        // Final defensive check: filter out any updates that are missing a URL.
-        const validTagUpdates = tagUpdates.filter(update => {
-          if (!update.url) {
-            console.warn('Filtering out a tag update because its URL is missing:', update);
-            return false;
-          }
-          return true;
-        });
-        
-        if (validTagUpdates.length > 0) {
-          await batchUpdateTags(validTagUpdates);
-        }
-      }
-
-      for (const op of moveOperations) {
-        try {
-          const bookmark = await chrome.bookmarks.get(op.bookmarkId);
-          if (bookmark[0] && bookmark[0].parentId !== op.newParentId) {
-            await chrome.bookmarks.move(op.bookmarkId, { parentId: op.newParentId });
-          }
-        } catch (error) {
-          console.error(`Error moving bookmark ${op.bookmarkId}:`, error);
-        }
-      }
-    } catch (error) {
-      console.error('Error applying bookmark organization batch:', error);
+      await appendBookmarkTags(updates);
     } finally {
+      isBulkUpdatingRef.current = false;
       setIsBulkUpdating(false);
     }
   };

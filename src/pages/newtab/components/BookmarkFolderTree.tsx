@@ -1,27 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useDismissMenu } from '../../../hooks/useDismissMenu';
+import { Modal } from '../../../components/Modal';
+import { Icon } from '../../../components/Icon';
+import React, { useState, useRef } from 'react';
 import { EnhancedBookmark } from '../../../types/bookmarks';
-
-// =================================================================================
-// Hooks
-// =================================================================================
-
-const useClickOutside = (ref: React.RefObject<any>, handler: () => void) => {
-    useEffect(() => {
-      const listener = (event: MouseEvent | TouchEvent) => {
-        if (!ref.current || ref.current.contains(event.target as Node)) {
-          return;
-        }
-        handler();
-      };
-      document.addEventListener('mousedown', listener);
-      document.addEventListener('touchstart', listener);
-      return () => {
-        document.removeEventListener('mousedown', listener);
-        document.removeEventListener('touchstart', listener);
-      };
-    }, [ref, handler]);
-};
-
 
 // =================================================================================
 // Modals
@@ -43,24 +24,23 @@ const FolderModal: React.FC<{
     };
 
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50">
-            <div className="card w-full max-w-sm">
-                <h3 className="text-lg font-bold mb-6">{mode === 'create' ? 'New Folder' : 'Rename Folder'}</h3>
+        <Modal isOpen onClose={onClose} widthClass="max-w-sm" title={mode === 'create' ? '新建文件夹' : '重命名文件夹'}>
                 <input
                     type="text"
                     value={name}
                     onChange={e => setName(e.target.value)}
-                    placeholder="Folder name"
+                    placeholder="文件夹名称"
                     className="w-full mt-1 px-4 py-2 bg-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-300"
                     autoFocus
-                    onKeyDown={(e) => e.key === 'Enter' && handleSave()}
+                    aria-label="文件夹名称"
+                    maxLength={128}
+                    onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && handleSave()}
                 />
                 <div className="flex justify-end space-x-4 mt-8">
-                    <button onClick={onClose} className="px-5 py-2 rounded-full text-main bg-secondary hover:bg-gray-200 transition">Cancel</button>
-                    <button onClick={handleSave} className="px-5 py-2 rounded-full text-white bg-black hover:bg-gray-800 transition">Save</button>
+                    <button onClick={onClose} className="px-5 py-2 rounded-full text-main bg-secondary hover:bg-gray-200 transition">取消</button>
+                    <button onClick={handleSave} className="px-5 py-2 rounded-full text-white bg-black hover:bg-gray-800 transition">保存</button>
                 </div>
-            </div>
-        </div>
+        </Modal>
     );
 };
 
@@ -70,31 +50,28 @@ const DeleteConfirmModal: React.FC<{
     onClose: () => void;
 }> = ({ folder, onConfirm, onClose }) => {
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50">
-            <div className="card w-full max-w-md">
-                <h3 className="text-lg font-bold mb-2">Delete Folder</h3>
-                <p className="text-secondary mb-6">Are you sure you want to delete "{folder.title}"?</p>
+        <Modal isOpen onClose={onClose} widthClass="max-w-md" title="删除文件夹">
+                <p className="text-secondary mb-6">确认删除“{folder.title}”吗？</p>
                 <div className="space-y-4">
                     <button
                         onClick={() => onConfirm('deleteAll')}
                         className="w-full text-left px-5 py-3 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 transition"
                     >
-                        <p className="font-semibold">Delete folder and all its contents</p>
-                        <p className="text-sm text-red-500">This will permanently delete {folder.children?.length || 0} items. This cannot be undone.</p>
+                        <p className="font-semibold">删除文件夹及其全部内容</p>
+                        <p className="text-sm text-red-500">将永久删除其中的 {folder.children?.length || 0} 个项目，此操作无法撤销。</p>
                     </button>
                     <button
                         onClick={() => onConfirm('moveContents')}
                         className="w-full text-left px-5 py-3 rounded-lg text-main bg-secondary hover:bg-gray-200 transition"
                     >
-                        <p className="font-semibold">Delete folder and keep contents</p>
-                        <p className="text-sm text-gray-500">The contents will be moved to the Bookmarks Bar.</p>
+                        <p className="font-semibold">仅删除文件夹并保留内容</p>
+                        <p className="text-sm text-gray-500">内容将移动到书签栏。</p>
                     </button>
                 </div>
                 <div className="flex justify-end mt-8">
-                    <button onClick={onClose} className="px-5 py-2 rounded-full text-main bg-secondary hover:bg-gray-200 transition">Cancel</button>
+                    <button onClick={onClose} className="px-5 py-2 rounded-full text-main bg-secondary hover:bg-gray-200 transition">取消</button>
                 </div>
-            </div>
-        </div>
+        </Modal>
     );
 };
 
@@ -104,6 +81,7 @@ const DeleteConfirmModal: React.FC<{
 // =================================================================================
 
 interface BookmarkFolderTreeProps {
+  preview?: boolean;
   nodes: EnhancedBookmark[];
   selectedFolderId: string;
   onSelectFolder: (id: string) => void;
@@ -114,6 +92,7 @@ interface BookmarkFolderTreeProps {
 }
 
 interface FolderNodeProps {
+    preview?: boolean;
     node: EnhancedBookmark;
     selectedFolderId: string;
     onSelectFolder: (id: string) => void;
@@ -126,12 +105,12 @@ interface FolderNodeProps {
     disableContextMenu?: boolean;
 }
 
-const FolderNode: React.FC<FolderNodeProps> = ({ node, selectedFolderId, onSelectFolder, level, actions, disableContextMenu }) => {
+const FolderNode: React.FC<FolderNodeProps> = ({ node, selectedFolderId, onSelectFolder, level, actions, disableContextMenu, preview }) => {
   const isSelected = node.id === selectedFolderId;
   const hasChildren = node.children && node.children.some(child => child.url === undefined);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  useClickOutside(menuRef, () => setMenuOpen(false));
+  useDismissMenu(menuRef, menuOpen, setMenuOpen);
   
   const [modal, setModal] = useState<'create' | 'rename' | 'delete' | null>(null);
 
@@ -155,47 +134,45 @@ const FolderNode: React.FC<FolderNodeProps> = ({ node, selectedFolderId, onSelec
             e.preventDefault();
             onSelectFolder(node.id);
           }}
-          className={`flex items-center py-2 px-3 rounded-lg text-sm transition-colors ${
+          className={`flex items-center py-2 pr-9 rounded-lg text-sm transition-colors ${
             isSelected
               ? 'bg-gray-200 text-main font-semibold'
               : 'text-gray-500 hover:bg-gray-100 hover:text-main'
           }`}
-          style={{ paddingLeft: `${level * 16 + 12}px` }}
+          style={{ paddingLeft: `${Math.min(level * 14, 72) + 8}px` }}
         >
-          <span className="material-symbols-outlined icon-linear mr-3 text-base">
-            folder
-          </span>
-          <span className="truncate">{node.title}</span>
+          <Icon name="folder" className="mr-2" />
+          <span className="truncate" title={node.title}>{node.title}</span>
         </a>
         
-        {!disableContextMenu && (
+        {!disableContextMenu && !node.unmodifiable && (
             <div className="absolute right-0 top-1/2 -translate-y-1/2" ref={menuRef}>
                 <button 
-                    className="p-1 rounded-full hover:bg-gray-200 opacity-0 group-hover:opacity-100 transition-opacity"
-                    onClick={() => setMenuOpen(!menuOpen)}
+                    className="p-1 rounded-full hover:bg-gray-200 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 transition-opacity"
+                    aria-expanded={menuOpen} aria-label={node.title + ' 的操作'} onClick={() => setMenuOpen(!menuOpen)}
                 >
-                    <span className="material-symbols-outlined icon-linear text-lg">more_horiz</span>
+                    <Icon name="more" className="" />
                 </button>
                 {menuOpen && (
                     <div
-                        className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg z-[1000] border"
+                        className="absolute right-0 mt-2 w-40 bg-white rounded-xl shadow-lg z-[1000] border border-gray-200"
                         onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
                         onMouseUp={(e) => { e.stopPropagation(); e.preventDefault(); }}
                         onClick={(e) => { e.stopPropagation(); e.preventDefault(); }}
                         onContextMenu={(e) => { e.stopPropagation(); e.preventDefault(); }}
                     >
                         <div className="py-1 select-none">
-                            <div onClick={() => { setModal('create'); setMenuOpen(false); }} className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer">
-                                <span className="material-symbols-outlined icon-linear text-lg mr-3">create_new_folder</span>New Folder
-                            </div>
-                            {node.unmodifiable !== 'managed' && node.parentId !== '0' && (
+                            {(!preview || level < 2) && <button onClick={() => { setModal('create'); setMenuOpen(false); }} className="flex w-full items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
+                                <Icon name="folder" className="mr-2" />新建文件夹
+                            </button>}
+                            {level > 0 && (
                                 <>
-                                    <div onClick={() => { setModal('rename'); setMenuOpen(false); }} className="flex items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 cursor-pointer">
-                                        <span className="material-symbols-outlined icon-linear text-lg mr-3">drive_file_rename_outline</span>Rename
-                                    </div>
-                                    <div onClick={() => { setModal('delete'); setMenuOpen(false); }} className="flex items-center px-4 py-2 text-sm text-red-600 hover:bg-red-50 cursor-pointer">
-                                        <span className="material-symbols-outlined icon-linear text-lg mr-3">delete</span>Delete
-                                    </div>
+                                    <button onClick={() => { setModal('rename'); setMenuOpen(false); }} className="flex w-full items-center px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
+                                        <Icon name="edit" className="mr-2" />重命名
+                                    </button>
+                                    <button onClick={() => { setModal('delete'); setMenuOpen(false); }} className="flex w-full items-center px-4 py-2 text-sm text-red-600 hover:bg-red-50">
+                                        <Icon name="delete" className="mr-2" />{preview ? '从预览移除' : '删除'}
+                                    </button>
                                 </>
                             )}
                         </div>
@@ -216,6 +193,7 @@ const FolderNode: React.FC<FolderNodeProps> = ({ node, selectedFolderId, onSelec
                   selectedFolderId={selectedFolderId}
                   onSelectFolder={onSelectFolder}
                   level={level + 1}
+                  preview={preview}
                   actions={actions}
                   disableContextMenu={disableContextMenu}
                 />
@@ -225,16 +203,24 @@ const FolderNode: React.FC<FolderNodeProps> = ({ node, selectedFolderId, onSelec
       
       {modal === 'create' && <FolderModal mode="create" onSave={handleCreateFolder} onClose={() => setModal(null)} />}
       {modal === 'rename' && <FolderModal mode="rename" folderName={node.title} onSave={handleRenameFolder} onClose={() => setModal(null)} />}
-      {modal === 'delete' && <DeleteConfirmModal folder={node} onConfirm={handleDeleteFolder} onClose={() => setModal(null)} />}
+      {modal === 'delete' && (preview ?
+        <Modal isOpen onClose={() => setModal(null)} title="从预览移除">
+          <p>移除预览中的“{node.title}”及其子目录？现有书签和文件夹都将保留。</p>
+          <div className="flex justify-end gap-4 mt-6">
+            <button onClick={() => setModal(null)}>取消</button>
+            <button className="primary-btn" onClick={() => handleDeleteFolder('deleteAll')}>确认移除</button>
+          </div>
+        </Modal> :
+        <DeleteConfirmModal folder={node} onConfirm={handleDeleteFolder} onClose={() => setModal(null)} />)}
     </>
   );
 };
 
-export const BookmarkFolderTree: React.FC<BookmarkFolderTreeProps> = ({ nodes, selectedFolderId, onSelectFolder, disableContextMenu, ...actions }) => {
+export const BookmarkFolderTree: React.FC<BookmarkFolderTreeProps> = ({ nodes, selectedFolderId, onSelectFolder, disableContextMenu, preview, ...actions }) => {
   const folders = nodes.filter(node => node.url === undefined);
 
   return (
-    <nav className="space-y-1 pr-4">
+    <nav className="space-y-1">
       {folders.map(node => (
         <FolderNode 
             key={node.id} 
@@ -242,6 +228,7 @@ export const BookmarkFolderTree: React.FC<BookmarkFolderTreeProps> = ({ nodes, s
             selectedFolderId={selectedFolderId} 
             onSelectFolder={onSelectFolder}
             level={0}
+            preview={preview}
             actions={actions}
             disableContextMenu={disableContextMenu}
         />

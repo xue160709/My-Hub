@@ -4,12 +4,11 @@ import { HistoryItem } from '../types';
 import { ItemCard } from './ItemCard';
 import { DateNavigator } from '../../../components/DateNavigator';
 import { SelectionActionBar, ActionItem } from '../../../components/SelectionActionBar';
-import { format, startOfDay, endOfDay, setHours } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { Modal } from '../../../components/Modal';
 import AddBookmarkForm from './AddBookmarkForm';
 import UnifiedSearchBar from '../../../components/UnifiedSearchBar';
 
-const getFaviconUrl = (url: string) => `https://www.google.com/s2/favicons?domain=${new URL(url).hostname}&sz=32`;
 
 // Reusable Confirmation Modal
 const ConfirmationModal: React.FC<{
@@ -21,28 +20,24 @@ const ConfirmationModal: React.FC<{
 }> = ({ isOpen, onClose, onConfirm, title, message }) => {
   if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-8 shadow-xl max-w-sm w-full">
-        <h3 className="text-lg font-bold mb-4">{title}</h3>
+    <Modal isOpen onClose={onClose} widthClass="max-w-sm" title={title}>
         <p className="text-gray-600 mb-6">{message}</p>
         <div className="flex justify-end space-x-4">
-          <button onClick={onClose} className="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 transition">Cancel</button>
-          <button onClick={() => { onConfirm(); onClose(); }} className="px-4 py-2 rounded-full bg-red-600 text-white hover:bg-red-700 transition">Delete</button>
+          <button onClick={onClose} className="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 transition">取消</button>
+          <button onClick={() => { onConfirm(); onClose(); }} className="px-4 py-2 rounded-full bg-red-600 text-white hover:bg-red-700 transition">删除</button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 };
 
 export const HistoryPage: React.FC = () => {
   const {
     historyItems,
-    devices,
+    error, retry, deleting, deleteError, dismissDeleteError,
     isLoading,
     filters,
     setFilters,
-    deleteHistoryByUrl,
-    deleteHistoryByDateRange,
+    deleteHistory,
     hasMore,
     loadMore,
     availableDates,
@@ -81,12 +76,11 @@ export const HistoryPage: React.FC = () => {
     setFilters(prev => ({ ...prev, startTime, endTime }));
   }, [setFilters]);
   
-  const handleHourChange = useCallback((hour: number) => {
-    const currentStartDate = new Date(filters.startTime);
-    const newStart = setHours(currentStartDate, hour);
-    const newEnd = new Date(newStart.getTime() + 60 * 60 * 1000 - 1);
-    setFilters(prev => ({ ...prev, startTime: newStart.getTime(), endTime: newEnd.getTime() }));
-  }, [filters.startTime, setFilters]);
+  useEffect(() => {
+    mainContentRef.current?.scrollTo({ top: 0 });
+    setSelectedItems([]);
+    setIsMultiSelectMode(false);
+  }, [filters]);
 
   const toggleSelection = (url: string) => {
     setSelectedItems(prev =>
@@ -112,9 +106,9 @@ export const HistoryPage: React.FC = () => {
   const handleDeleteSingleItem = (url: string) => {
     setConfirmModal({
       isOpen: true,
-      title: 'Delete History Item',
-      message: 'Are you sure you want to delete this item and all its history?',
-      onConfirm: () => deleteHistoryByUrl(url),
+      title: '删除历史记录',
+      message: '确定删除此网址的所有访问记录吗？',
+      onConfirm: () => deleteHistory([url]),
     });
   };
 
@@ -126,10 +120,10 @@ export const HistoryPage: React.FC = () => {
   const handleDeleteSelected = () => {
     setConfirmModal({
       isOpen: true,
-      title: 'Delete Selected Items',
-      message: `Are you sure you want to delete ${selectedItems.length} items? This action cannot be undone.`,
+      title: '删除所选记录',
+      message: `确定删除这 ${selectedItems.length} 个网址的全部访问记录吗？此操作无法撤销。`,
       onConfirm: () => {
-        selectedItems.forEach(url => deleteHistoryByUrl(url));
+        void deleteHistory(selectedItems);
         setIsMultiSelectMode(false);
         setSelectedItems([]);
       },
@@ -137,11 +131,11 @@ export const HistoryPage: React.FC = () => {
   };
 
   const itemActions = (item: HistoryItem) => [{
-    label: 'Add Bookmark',
+    label: '添加书签',
     icon: 'bookmark_add',
     onClick: () => handleOpenBookmarkModal(item),
   }, {
-    label: 'Delete',
+    label: '删除',
     icon: 'delete',
     onClick: () => handleDeleteSingleItem(item.url),
   }];
@@ -153,37 +147,42 @@ export const HistoryPage: React.FC = () => {
 
   const historyActions: ActionItem[] = [
     {
-      label: 'Delete Selected',
+      label: '删除所选',
       onClick: handleDeleteSelected,
       className: 'text-red-600 hover:text-red-800',
     },
   ];
 
   return (
-    <div className="p-6 h-full flex flex-col">
-      <header className="bg-white/80 backdrop-blur-sm sticky top-0 z-20 -mx-6 -mt-6 px-6 pt-6 pb-4 border-b border-gray-200">
-        <div className="flex items-center justify-between">
+    <div className="history-page h-full flex flex-col">
+      <header className="history-tools">
+        <div className="history-controls">
           <DateNavigator onDateChange={handleDateChange} availableDates={availableDates} />
-          <div className="flex items-center space-x-2">
-            <div className="w-64">
+          <div className="history-search">
+            <div className="flex-1 min-w-0">
               <UnifiedSearchBar
                 mode="history"
                 value={filters.search}
                 onChange={value => setFilters(prev => ({...prev, search: value}))}
-                placeholder="Search in history"
+                placeholder="搜索历史记录"
                 loading={isLoading}
               />
             </div>
-            <button onClick={() => setIsMultiSelectMode(!isMultiSelectMode)} className={`px-4 py-2 text-sm font-semibold rounded-full ${isMultiSelectMode ? 'bg-black text-white' : 'bg-gray-100 hover:bg-gray-200'}`}>
-              {isMultiSelectMode ? 'Cancel' : 'Select'}
+            <button disabled={deleting || isLoading || !historyItems.length} onClick={() => isMultiSelectMode ? handleCancelSelection() : setIsMultiSelectMode(true)} className={`px-4 py-2 text-sm font-semibold rounded-full ${isMultiSelectMode ? 'bg-black text-white' : 'bg-gray-100 hover:bg-gray-200'}`}>
+              {isMultiSelectMode ? '取消' : '选择'}
             </button>
           </div>
         </div>
       </header>
       
-      <main ref={mainContentRef} className="flex-1 overflow-y-auto pt-6 -mx-6 px-6">
-        {isLoading && historyItems.length === 0 ? (
-          <p className="text-center text-gray-500">Loading history...</p>
+      <main ref={mainContentRef} className="scroll-list flex-1 overflow-y-auto">
+        {deleteError && <div role="alert" className="flex gap-2 justify-between mb-4 text-red-700">
+          {deleteError}<button className="shrink-0 underline" onClick={dismissDeleteError}>知道了</button>
+        </div>}
+        {error ? <p role="alert" className="text-center">{error} <button className="text-link" onClick={retry}>重试</button></p>
+          : deleting ? <p role="status" className="text-center">正在删除…</p>
+          : isLoading ? (
+          <p className="text-center text-gray-500">正在加载历史记录…</p>
         ) : historyItems.length > 0 ? (
           <div className="space-y-8">
             {Object.entries(groupedHistory).sort(([a], [b]) => b.localeCompare(a)).map(([timeKey, items]) => {
@@ -191,18 +190,18 @@ export const HistoryPage: React.FC = () => {
               const displayTitle = isAllMode 
                 ? (() => {
                     const [dateStr, hourStr] = timeKey.split(' ');
-                    const date = new Date(dateStr);
+                    const date = parseISO(dateStr);
                     const today = new Date();
                     const yesterday = new Date(today);
                     yesterday.setDate(today.getDate() - 1);
                     
                     let dateLabel;
                     if (format(date, 'yyyy-MM-dd') === format(today, 'yyyy-MM-dd')) {
-                      dateLabel = 'Today';
+                      dateLabel = '今天';
                     } else if (format(date, 'yyyy-MM-dd') === format(yesterday, 'yyyy-MM-dd')) {
-                      dateLabel = 'Yesterday';
+                      dateLabel = '昨天';
                     } else {
-                      dateLabel = format(date, 'MMM dd, yyyy');
+                      dateLabel = format(date, 'yyyy年M月d日');
                     }
                     return `${dateLabel} ${hourStr}`;
                   })()
@@ -211,17 +210,16 @@ export const HistoryPage: React.FC = () => {
               return (
                 <div key={timeKey}>
                   <h3 className="font-bold text-gray-800 mb-4 text-lg">{displayTitle}</h3>
-                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                  <div className="hub-grid">
                     {items.map(item => (
                       <ItemCard
                         key={item.url}
                         href={item.url}
                         title={item.title}
                         hostname={new URL(item.url).hostname}
-                        faviconUrl={getFaviconUrl(item.url)}
                         actions={itemActions(item)}
                         visitCount={item.visitCount}
-                        timeLabel={format(new Date(item.lastVisitTime), 'p')}
+                        timeLabel={format(new Date(item.lastVisitTime), 'HH:mm')}
                         isMultiSelectMode={isMultiSelectMode}
                         isSelected={selectedItems.includes(item.url)}
                         onSelect={() => toggleSelection(item.url)}
@@ -231,12 +229,10 @@ export const HistoryPage: React.FC = () => {
                 </div>
               );
             })}
-             {isLoading && historyItems.length > 0 && (
-                <p className="text-center text-gray-500 py-4">Loading more...</p>
-            )}
+            {hasMore && <button className="secondary-btn block mx-auto" onClick={loadMore}>加载更多记录</button>}
           </div>
         ) : (
-          <p className="text-center text-gray-500 pt-16">No history found for this day.</p>
+          <p className="text-center text-gray-500 pt-16">没有符合条件的浏览记录。</p>
         )}
       </main>
 
@@ -248,7 +244,7 @@ export const HistoryPage: React.FC = () => {
 
       <ConfirmationModal {...confirmModal} onClose={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))} />
       
-      <Modal isOpen={isBookmarkModalOpen} onClose={() => setIsBookmarkModalOpen(false)} title="Add Bookmark">
+      <Modal isOpen={isBookmarkModalOpen} onClose={() => setIsBookmarkModalOpen(false)} title="添加书签">
         {itemToAddBookmark && (
           <AddBookmarkForm
             initialUrl={itemToAddBookmark.url}

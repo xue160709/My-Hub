@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>My Hub · Chrome AI 接口</title>
+<style>body{max-width:680px;margin:8vh auto;font:18px/1.7 system-ui;color:#222}pre{white-space:pre-wrap;background:#f4f5f7;padding:20px;border-radius:14px}</style>
+<h1>Chrome AI 接口</h1><p>只查询支持状态，不触发下载。以当前网页环境为准。</p>
+<pre id="report"></pre>
+<script>
+(async()=>{
+ for(const [name,options,label] of [
+ ['LanguageModel',{},'默认'],
+ ...['en','zh','zh-Hans','zh-CN'].map(code=>['LanguageModel',{expectedInputs:[{type:'text',languages:[code]}],expectedOutputs:[{type:'text',languages:[code]}]},code]),
+ ['Translator',{sourceLanguage:'zh',targetLanguage:'en'},'中译英'],
+ ['Translator',{sourceLanguage:'en',targetLanguage:'zh'},'英译中'],
+ ['LanguageDetector'],['Summarizer'],['Writer'],['Rewriter'],['Proofreader']
+ ]){
+ const state=await globalThis[name]?.availability(options).catch(e=>e.message);
+ document.querySelector('#report').textContent+=[name,label,state??'未提供'].join(' ')+'\n';
+ }
+})()
+</script>

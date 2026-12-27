@@ -2,13 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { exportData, importData } from '../../../lib/dataSync';
 
 const GeneralSettings: React.FC = () => {
-  const [autoSuggest, setAutoSuggest] = useState<boolean>(false);
+  const [autoSuggest, setAutoSuggest] = useState(() => localStorage.getItem('autoSuggestBookmarkInfo') === 'true');
 
   useEffect(() => {
-    const savedSetting = localStorage.getItem('autoSuggestBookmarkInfo');
-    if (savedSetting !== null) {
-      setAutoSuggest(JSON.parse(savedSetting));
+    function sync(event: StorageEvent) {
+      if (event.key === 'autoSuggestBookmarkInfo') setAutoSuggest(event.newValue === 'true');
     }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
   }, []);
 
   const handleToggle = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -39,14 +40,14 @@ const GeneralSettings: React.FC = () => {
       <h2 className="text-xl font-bold mb-4">通用设置</h2>
       
       <div className="space-y-4">
-        <div className="flex items-center justify-between p-4 bg-gray-100 rounded-lg">
+        <div className="flex items-center justify-between gap-3 p-4 bg-gray-100 rounded-lg">
           <div>
             <h3 className="font-semibold">自动建议标签和文件夹</h3>
-            <p className="text-sm text-gray-500">添加书签时，使用 AI 自动建议标签和最合适的文件夹。</p>
+            <p className="text-sm text-gray-500">添加书签时，自动把标题、网址和已有标签、文件夹交给当前模型处理。</p>
           </div>
-          <label className="relative inline-flex items-center cursor-pointer">
+          <label className="relative inline-flex shrink-0 items-center cursor-pointer">
             <input 
-              type="checkbox" 
+              aria-label="自动建议标签和文件夹" type="checkbox"
               checked={autoSuggest}
               onChange={handleToggle}
               className="sr-only peer" 
@@ -58,26 +59,26 @@ const GeneralSettings: React.FC = () => {
 
       <h2 className="text-xl font-bold mt-8 mb-4">数据管理</h2>
       <div className="space-y-4">
-        <div className="flex items-center justify-between p-4 bg-gray-100 rounded-lg">
+        <div className="flex items-center justify-between gap-3 p-4 bg-gray-100 rounded-lg">
           <div>
             <h3 className="font-semibold">导出数据</h3>
             <p className="text-sm text-gray-500">将您的书签、标签和网页组合导出为 JSON 文件。</p>
           </div>
           <button
             onClick={handleExport}
-            className="px-4 py-2 rounded-lg text-white bg-black hover:bg-gray-800 transition"
+            className="shrink-0 px-4 py-2 rounded-lg text-white bg-black hover:bg-gray-800 transition"
           >
             导出
           </button>
         </div>
-        <div className="flex items-center justify-between p-4 bg-gray-100 rounded-lg">
+        <div className="flex items-center justify-between gap-3 p-4 bg-gray-100 rounded-lg">
           <div>
             <h3 className="font-semibold">导入数据</h3>
             <p className="text-sm text-gray-500">从 JSON 文件导入书签、标签和网页组合。</p>
           </div>
           <button
             onClick={handleImport}
-            className="px-4 py-2 rounded-lg text-white bg-black hover:bg-gray-800 transition"
+            className="shrink-0 px-4 py-2 rounded-lg text-white bg-black hover:bg-gray-800 transition"
           >
             导入
           </button>
@@ -91,7 +92,7 @@ const GeneralSettings: React.FC = () => {
         </div>
       </div>
 
-      <p className="text-gray-500 mt-8">更多功能正在开发中。</p>
+
     </div>
   );
 };

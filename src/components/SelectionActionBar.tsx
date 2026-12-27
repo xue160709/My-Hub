@@ -23,9 +23,9 @@ export function SelectionActionBar({
   }
 
   return (
-    <div className="fixed bottom-10 left-1/2 -translate-x-1/2 bg-white shadow-2xl rounded-full px-6 py-4 flex items-center space-x-6 z-50">
+    <div className="selection-bar">
       <span className="text-sm font-medium text-gray-800">
-        {selectionCount} item{selectionCount > 1 ? 's' : ''} selected
+        已选 {selectionCount} 项
       </span>
       <div className="h-6 border-l border-gray-200"></div>
       {actions.map((action, index) => (
@@ -42,7 +42,7 @@ export function SelectionActionBar({
         onClick={onCancel}
         className="text-sm font-semibold text-gray-600 hover:text-gray-800 transition-colors"
       >
-        Cancel
+        取消
       </button>
     </div>
   );

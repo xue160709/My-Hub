@@ -4,26 +4,26 @@ export function timeAgo(timestamp: number): string {
   const seconds = Math.floor((now - timestamp) / 1000);
 
   let interval = seconds / 31536000;
-  if (interval > 1) {
-    return Math.floor(interval) + ' years ago';
+  if (interval >= 1) {
+    return Math.floor(interval) + ' 年前';
   }
   interval = seconds / 2592000;
-  if (interval > 1) {
-    return Math.floor(interval) + ' months ago';
+  if (interval >= 1) {
+    return Math.floor(interval) + ' 个月前';
   }
   interval = seconds / 86400;
-  if (interval > 1) {
-    return Math.floor(interval) + ' days ago';
+  if (interval >= 1) {
+    return Math.floor(interval) + ' 天前';
   }
   interval = seconds / 3600;
-  if (interval > 1) {
-    return Math.floor(interval) + ' hours ago';
+  if (interval >= 1) {
+    return Math.floor(interval) + ' 小时前';
   }
   interval = seconds / 60;
-  if (interval > 1) {
-    return Math.floor(interval) + ' minutes ago';
+  if (interval >= 1) {
+    return Math.floor(interval) + ' 分钟前';
   }
-  return Math.floor(seconds) + ' seconds ago';
+  return Math.floor(seconds) + ' 秒前';
 }
 
 export const formatDate = (timestamp: number): string => {
@@ -97,72 +97,4 @@ export const extractFolderStructure = (nodes: EnhancedBookmark[]): LlmFolder[] =
       });
   };
   return buildFolderTree(nodes);
-};
-
-// Type for the AI-generated tree structure
-export type GeneratedNode = {
-    id?: string; // Bookmarks will have an id
-    title?: string; // Folders will have a title
-    children?: GeneratedNode[];
-};
-
-// Applies the AI-generated tree structure to Chrome bookmarks.
-export const applyNewBookmarkTree = async (tree: GeneratedNode[]): Promise<void> => {
-    console.log("Applying new bookmark tree structure:", JSON.stringify(tree, null, 2));
-
-    const topLevelFolderIds: { [key: string]: string } = {
-        'Bookmarks bar': '1',
-        'Other bookmarks': '2',
-        '书签栏': '1', // For Chinese locale
-        '其他书签': '2' // For Chinese locale
-    };
-
-    const processNode = async (node: GeneratedNode, parentId: string) => {
-        // It's a folder
-        if (node.title && node.children) {
-            try {
-                console.log(`Creating folder "${node.title}" inside parent ID ${parentId}`);
-                const newFolder = await chrome.bookmarks.create({
-                    parentId: parentId,
-                    title: node.title,
-                });
-                console.log(`Successfully created folder "${node.title}" with ID ${newFolder.id}`);
-                // Process children of the newly created folder
-                for (const child of node.children) {
-                    await processNode(child, newFolder.id);
-                }
-            } catch (error) {
-                console.error(`Failed to create folder "${node.title}" under parent ${parentId}:`, error);
-            }
-        } 
-        // It's a bookmark
-        else if (node.id) {
-            try {
-                console.log(`Moving bookmark ID ${node.id} to parent ID ${parentId}`);
-                await chrome.bookmarks.move(node.id, { parentId: parentId });
-                console.log(`Successfully moved bookmark ID ${node.id}`);
-            } catch (error) {
-                // It might fail if the bookmark is already in the target folder, which can happen.
-                // We can choose to log this as a warning instead of an error.
-                console.warn(`Could not move bookmark with id "${node.id}" to parent ${parentId}:`, error);
-            }
-        }
-    };
-
-    // Process each top-level node from the generated tree
-    for (const node of tree) {
-        if (node.title && node.children) {
-            const parentId = topLevelFolderIds[node.title];
-            if (parentId) {
-                console.log(`Found matching top-level folder: "${node.title}". Processing its children under parent ID ${parentId}.`);
-                // This is an existing top-level folder, process its children
-                for (const child of node.children) {
-                    await processNode(child, parentId);
-                }
-            } else {
-                console.warn(`Generated top-level folder "${node.title}" is not a recognized root. Skipping.`);
-            }
-        }
-    }
-    console.log("Finished applying new bookmark tree structure.");
 };

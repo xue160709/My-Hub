@@ -31,10 +31,11 @@ const BookmarkTree: React.FC<BookmarkTreeProps> = ({ selectedFolder, setSelected
 
   return (
     <select
-      value={selectedFolder}
+      aria-label="保存文件夹" value={selectedFolder}
       onChange={e => setSelectedFolder(e.target.value)}
       className="w-full px-4 py-3 bg-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400 appearance-none"
     >
+      {!selectedFolder && <option value="" disabled>请选择目标文件夹</option>}
       {renderOptions(bookmarkTree)}
     </select>
   );

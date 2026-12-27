@@ -1,99 +1,36 @@
 import React from 'react';
 import { Modal } from './Modal';
+import ActiveModel from './ActiveModel';
+import type { OrganizeProgress } from '../services/bookmarkOrganizeService';
 
-interface OrganizeProgressModalProps {
+interface OrganizeProgressModalProps extends OrganizeProgress {
   isOpen: boolean;
   onClose: () => void;
   progress: number;
-  currentBatch: number;
-  totalBatches: number;
-  processedCount: number;
-  totalCount: number;
-  currentStatus: string;
-  canClose?: boolean;
+  busy: boolean;
+  retry?: () => void;
 }
 
-export const OrganizeProgressModal: React.FC<OrganizeProgressModalProps> = ({
-  isOpen,
-  onClose,
-  progress,
-  currentBatch,
-  totalBatches,
-  processedCount,
-  totalCount,
-  currentStatus,
-  canClose = false
-}) => {
-  console.log('[OrganizeProgressModal] 渲染进度对话框', {
-    progress,
-    currentBatch,
-    totalBatches,
-    processedCount,
-    totalCount,
-    currentStatus
-  });
-
+export function OrganizeProgressModal({
+  isOpen, onClose, progress, currentBatch, totalBatches, processedCount, totalCount,
+  currentStatus, busy, retry,
+}: OrganizeProgressModalProps) {
   return (
-    <Modal 
-      isOpen={isOpen} 
-      onClose={onClose} 
-      title="AI整理书签进度"
-      widthClass="max-w-md"
-    >
-      <div className="space-y-6">
-        {/* 总体进度 */}
-        <div>
-          <div className="flex justify-between text-sm text-gray-600 mb-2">
-            <span>整体进度</span>
-            <span>{Math.round(progress)}%</span>
-          </div>
-          <div className="w-full bg-gray-200 rounded-full h-2">
-            <div 
-              className="bg-black h-2 rounded-full transition-all duration-300 ease-out"
-              style={{ width: `${progress}%` }}
-            />
-          </div>
+    <Modal isOpen={isOpen} onClose={onClose} title={retry ? '未能生成整理建议' : '整理书签与标签'}>
+      {retry && <ActiveModel />}
+      {busy && totalBatches > 0 && <div className="mb-5">
+        <div className="flex flex-wrap gap-2 justify-between text-sm text-gray-600 mb-2">
+          <span>第 {currentBatch} / {totalBatches} 批</span>
+          <span>已处理 {processedCount} / {totalCount} 个书签</span>
         </div>
-
-        {/* 批次进度 */}
-        <div>
-          <div className="flex justify-between text-sm text-gray-600 mb-2">
-            <span>当前批次</span>
-            <span>{currentBatch} / {totalBatches}</span>
-          </div>
-          <div className="text-xs text-gray-500">
-            已处理 {processedCount} / {totalCount} 个书签
-          </div>
-        </div>
-
-        {/* 当前状态 */}
-        <div>
-          <div className="text-sm text-gray-600 mb-2">当前状态</div>
-          <div className="text-sm bg-gray-50 p-3 rounded-lg">
-            {currentStatus}
-          </div>
-        </div>
-
-        {/* 加载动画 */}
-        {!canClose && (
-          <div className="flex items-center justify-center">
-            <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600"></div>
-            <span className="ml-2 text-sm text-gray-600">正在处理中...</span>
-          </div>
-        )}
-
-        {/* 完成后的关闭按钮 */}
-        {canClose && (
-          <div className="flex justify-end">
-            <button
-              onClick={onClose}
-              className="px-5 py-2 rounded-full text-white bg-blue-600 hover:bg-blue-700 transition"
-            >
-              完成
-            </button>
-          </div>
-        )}
+        <progress aria-label="整理进度" max={100} value={progress} className="w-full accent-black h-2" />
+      </div>}
+      <p role={retry ? 'alert' : 'status'} className={retry ? 'text-red-700' : ''}>{currentStatus}</p>
+      <p className="mt-2 text-sm text-gray-500">尚未改动任何书签。{retry && '重试会从第一批重新生成。'}</p>
+      <div className="flex justify-end gap-3 mt-6">
+        <button className="secondary-btn" onClick={onClose}>{busy ? '取消生成' : '关闭'}</button>
+        {retry && <button className="primary-btn" onClick={retry}>重试</button>}
       </div>
     </Modal>
   );
-};
+}

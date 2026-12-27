@@ -140,6 +140,32 @@ export const batchUpdateTags = async (updates: { url: string; tags: string[] }[]
   });
 };
 
+// Read and append under one lock. Two tabs adding tags to the same URL must keep both edits.
+export async function appendBookmarkTags(rows: BookmarkTag[]) {
+  const additions = new Map<string, Set<string>>();
+  for (const { url, tags } of rows) {
+    if (!url || !tags.length) continue;
+    const group = additions.get(url) ?? new Set<string>();
+    for (const tag of tags) group.add(tag);
+    additions.set(url, group);
+  }
+  if (!additions.size) return;
+  const database = await initDB();
+  return new Promise<void>((resolve, reject) => {
+    const tx = database.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    for (const [url, tags] of additions) {
+      const previous = store.get(url);
+      previous.onsuccess = () => {
+        const merged = new Set([...(previous.result?.tags ?? []), ...tags]);
+        store.put({ url, tags: [...merged] });
+      };
+    }
+  });
+}
+
 export const clearAllBookmarkTags = async (): Promise<void> => {
   const db = await initDB();
   const transaction = db.transaction([STORE_NAME], 'readwrite');
@@ -155,3 +181,21 @@ export const clearAllBookmarkTags = async (): Promise<void> => {
     };
   });
 };
+// Preserve destination tags and move the source in the same transaction.
+export async function migrateBookmarkTags(source: string, target: string, keepSource: boolean) {
+  const database = await initDB();
+  return new Promise<void>((resolve, reject) => {
+    const tx = database.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    const from = store.get(source);
+    const to = store.get(target);
+    to.onsuccess = () => {
+      if (!from.result) return;
+      const tags = [...new Set([...(to.result?.tags ?? []), ...from.result.tags])];
+      store.put({ url: target, tags });
+      if (!keepSource) store.delete(source);
+    };
+  });
+}

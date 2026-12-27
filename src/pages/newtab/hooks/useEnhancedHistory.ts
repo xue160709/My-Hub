@@ -1,203 +1,77 @@
-import { useEffect, useState, useCallback } from 'react';
-import { HistoryItem, Device } from '../types';
-import { startOfDay, format } from 'date-fns';
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import type { HistoryItem } from '../types';
+import { formatDate } from '../utils';
+
+const PAGE_SIZE = 50;
+type Filters = { search: string; startTime: number; endTime: number };
+type Result = { filters: Filters; items: HistoryItem[]; error?: string };
+
+function prepareHistory(rows: chrome.history.HistoryItem[]): HistoryItem[] {
+  const seen = new Map<string, HistoryItem>();
+  for (const row of rows) {
+    const { url, lastVisitTime } = row;
+    if (!url || !lastVisitTime || !URL.canParse(url) || /^(chrome|chrome-extension|moz-extension|about|javascript|data):/i.test(url)) continue;
+    if ((seen.get(url)?.lastVisitTime ?? 0) >= lastVisitTime) continue;
+    seen.set(url, { url, title: row.title || url, visitCount: row.visitCount || 1, lastVisitTime });
+  }
+  return [...seen.values()].sort((a, b) => b.lastVisitTime - a.lastVisitTime);
+}
 
 export function useEnhancedHistory() {
-  const [allHistory, setAllHistory] = useState<HistoryItem[]>([]);
-  const [filteredHistory, setFilteredHistory] = useState<HistoryItem[]>([]);
-  const [devices, setDevices] = useState<Device[]>([]);
+  const [filters, setFilters] = useState<Filters>(() => ({ search: '', startTime: 0, endTime: Date.now() }));
+  const [result, setResult] = useState<Result>();
   const [availableDates, setAvailableDates] = useState<string[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [filters, setFilters] = useState<{
-    search: string;
-    device: string;
-    startTime: number;
-    endTime: number;
-  }>({
-    search: '',
-    device: 'all',
-    startTime: 0, // Default to all time
-    endTime: Date.now(),
-  });
-  const [currentPage, setCurrentPage] = useState(1);
-  const PAGE_SIZE = 50;
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
-  const calculateHistoryScore = (item: HistoryItem) => {
-    const ageInHours = (Date.now() - (item.lastVisitTime || 0)) / (1000 * 60 * 60);
-    const gravity = 1.8;
-    const score = (item.visitCount || 1) / Math.pow(ageInHours + 2, gravity);
-    return score;
-  };
-
-  const hashCode = (str: string) => {
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      const char = str.charCodeAt(i);
-      hash = (hash << 5) - hash + char;
-      hash = hash & hash; // Convert to 32bit integer
-    }
-    return hash;
-  };
-
-  // 初始加载时获取所有历史记录用于计算可用日期
+  // Changing the query invalidates the old result immediately, even if the browser is still searching.
   useEffect(() => {
-    const fetchAvailableDates = async () => {
-      if (!chrome.history) return;
-      
+    let active = true;
+    const search = filters.search.trim();
+    const timer = setTimeout(async () => {
       try {
-        // 获取所有历史记录（不带时间筛选）来计算可用日期
-        const allHistoryForDates = await chrome.history.search({
-          text: '',
-          startTime: 0,
-          endTime: Date.now(),
-          maxResults: 10000,
+        const rows = await chrome.history.search({
+          text: search, startTime: filters.startTime, endTime: filters.endTime, maxResults: 10000,
         });
-        
-        const dates = new Set<string>();
-        allHistoryForDates.forEach(item => {
-          if (item.lastVisitTime) {
-            const dateKey = format(startOfDay(new Date(item.lastVisitTime)), 'yyyy-MM-dd');
-            dates.add(dateKey);
-          }
-        });
-        const sortedDates = Array.from(dates).sort().reverse();
-        setAvailableDates(sortedDates);
-      } catch (error) {
-        console.error('Error fetching available dates:', error);
+        if (!active) return;
+        const items = prepareHistory(rows);
+        if (!filters.startTime && !search) {
+          // The first query already contains the dates needed by the navigator.
+          setAvailableDates([...new Set(items.map(item => formatDate(item.lastVisitTime)))]);
+        }
+        setResult({ filters, items });
+      } catch {
+        if (active) setResult({ filters, items: [], error: '无法读取历史记录，请检查浏览器权限。' });
       }
-    };
-    
-    fetchAvailableDates();
-  }, []); // 只在组件挂载时执行一次
-
-  const fetchHistory = useCallback(async () => {
-    if (!chrome.history) {
-      console.error('Chrome History API not available');  
-      setIsLoading(false);
-      return;
-    }
-
-    console.log('🔍 Fetching history for filters:', filters);
-    setIsLoading(true);
-
-    const currentDeviceName = 'Current Device';
-    const deviceList: Device[] = [
-      { id: 'all', name: 'All Devices', isCurrent: false },
-      { id: currentDeviceName, name: `${currentDeviceName} (Current)`, isCurrent: true }
-    ];
-    
-    console.log('📱 Available devices:', deviceList);
-    console.log('🎯 Selected device filter:', filters.device);
-    setDevices(deviceList);
-
-    const urlMap = new Map<string, HistoryItem>();
-    const getFaviconUrl = (url: string) => `https://www.google.com/s2/favicons?domain=${new URL(url).hostname}&sz=32`;
-
-    const processHistoryItems = (items: (chrome.history.HistoryItem | {id: string, url: string, title: string, lastVisitTime: number, visitCount: number})[], deviceName: string) => {
-        items.forEach(item => {
-            if (!item.url || item.url.startsWith('chrome://') || item.url.startsWith('chrome-extension://')) {
-                return;
-            }
-            const key = item.url;
-            if (urlMap.has(key)) {
-                const existing = urlMap.get(key)!;
-                existing.visitCount += item.visitCount || 1;
-                if ((item.lastVisitTime || 0) > existing.lastVisitTime) {
-                    existing.lastVisitTime = item.lastVisitTime || 0;
-                    existing.deviceName = deviceName;
-                    existing.deviceId = deviceName;
-                }
-            } else {
-                urlMap.set(key, {
-                    url: item.url!,
-                    title: item.title || item.url!,
-                    visitCount: item.visitCount || 1,
-                    lastVisitTime: item.lastVisitTime || 0,
-                    favicon: getFaviconUrl(item.url!),
-                    deviceId: deviceName,
-                    deviceName: deviceName,
-                });
-            }
-        });
-    };
-
-    // 只获取当前设备的历史记录
-    console.log('📖 Fetching local history for current device');
-    const localHistory = await chrome.history.search({
-        text: filters.search,
-        startTime: filters.startTime,
-        endTime: filters.endTime,
-        maxResults: 10000,
-    });
-    console.log(`✅ Found ${localHistory.length} local history items`);
-    processHistoryItems(localHistory, currentDeviceName);
-
-    const processedHistory = Array.from(urlMap.values()).sort((a, b) => b.lastVisitTime - a.lastVisitTime);
-    console.log(`Processed history for filter "${filters.device}":`, processedHistory);
-
-    setAllHistory(processedHistory);
-    setIsLoading(false);
+    }, search ? 160 : 0);
+    setLimit(PAGE_SIZE);
+    return () => { active = false; clearTimeout(timer); };
   }, [filters]);
 
-  useEffect(() => {
-    fetchHistory();
-  }, [fetchHistory]);
-
-
-  useEffect(() => {
-    let filtered = [...allHistory];
-
-    // Device filtering is now handled in fetchHistory, so this is redundant.
-    // if (filters.device !== 'all') {
-    //   filtered = filtered.filter(item => item.deviceId === filters.device);
-    // }
-
-    // The search filtering is now done in the API call, but we can keep this for client-side refinement if needed
-    if (filters.search.trim()) {
-      const term = filters.search.toLowerCase();
-      filtered = filtered.filter(item => item.title.toLowerCase().includes(term) || item.url.toLowerCase().includes(term));
-    }
-
-
-    setFilteredHistory(filtered);
-    setCurrentPage(1);
-  }, [filters, allHistory]);
-
-  const loadMore = () => {
-    setCurrentPage(prev => prev + 1);
-  };
-
-  const deleteHistoryByUrl = async (url: string) => {
-    if (!chrome.history) return;
+  const retry = useCallback(() => setFilters(prev => ({ ...prev, endTime: prev.startTime ? prev.endTime : Date.now() })), []);
+  const deleteHistory = async (urls: string[]) => {
+    if (deleting || !urls.length) return;
+    setDeleting(true);
+    setDeleteError('');
     try {
-      await chrome.history.deleteUrl({ url });
-      await fetchHistory(); // Refetch after deletion
-    } catch (error) {
-      console.error(`Error deleting history for url: ${url}`, error);
+      const results = await Promise.allSettled([...new Set(urls)].map(url => chrome.history.deleteUrl({ url })));
+      const failed = results.filter(result => result.status === 'rejected').length;
+      if (failed) setDeleteError('有 ' + failed + ' 个网址未能删除，请重新选择后重试。');
+    } catch {
+      setDeleteError('未能删除全部记录，请检查浏览器权限。');
+    } finally {
+      setDeleting(false);
+      retry();
     }
   };
 
-  const deleteHistoryByDateRange = async (startTime: number, endTime: number) => {
-    if (!chrome.history) return;
-    try {
-      await chrome.history.deleteRange({ startTime, endTime });
-      await fetchHistory(); // Refetch after deletion
-    } catch (error) {
-      console.error(`Error deleting history for range: ${startTime} - ${endTime}`, error);
-    }
-  };
-
-
+  const current = result?.filters === filters ? result : undefined;
+  const historyItems = useMemo(() => current?.items.slice(0, limit) ?? [], [current, limit]);
+  const loadMore = useCallback(() => setLimit(n => n + PAGE_SIZE), []);
   return {
-    historyItems: filteredHistory.slice(0, currentPage * PAGE_SIZE),
-    hasMore: filteredHistory.length > currentPage * PAGE_SIZE,
-    loadMore,
-    devices,
-    isLoading,
-    filters,
-    setFilters,
-    deleteHistoryByUrl,
-    deleteHistoryByDateRange,
-    availableDates,
+    historyItems, hasMore: (current?.items.length ?? 0) > limit, loadMore,
+    availableDates, filters, setFilters, isLoading: !current, error: current?.error,
+    retry, deleting, deleteError, deleteHistory, dismissDeleteError: () => setDeleteError(''),
   };
 }

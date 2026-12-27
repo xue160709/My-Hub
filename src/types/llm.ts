@@ -1,19 +1,18 @@
-export interface LLMSettings {
-  prioritizeGeminiNano: boolean;
-  selectedProvider: string;
-  selectedModel: string;
-  apiKey: string;
-  customApiUrl?: string;
-  customModel?: string;
-  providers: Record<string, ProviderConfig>;
-}
+export type Protocol = 'chat' | 'responses' | 'messages';
 
 export interface ProviderConfig {
   name: string;
   baseUrl: string;
-  websiteUrl?: string;
+  protocol: Protocol;
+  exactUrl: boolean;
   apiKey: string;
-  selectedModel: string;
-  customModel?: string;
-  models: Array<{ value: string; label: string }>;
+  model: string;
+  stream: boolean;
+}
+
+export interface LLMSettings {
+  version: 2;
+  prioritizeGeminiNano: boolean;
+  selectedProvider: string;
+  providers: Record<string, ProviderConfig>;
 }

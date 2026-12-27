@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId, useEffect, useRef } from 'react';
 
 interface ModalProps {
   isOpen: boolean;
@@ -9,19 +9,27 @@ interface ModalProps {
 }
 
 export const Modal: React.FC<ModalProps> = ({ isOpen, onClose, title, children, widthClass = 'max-w-md' }) => {
-  if (!isOpen) return null;
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!isOpen || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [isOpen]);
 
+  if (!isOpen) return null;
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50" onClick={onClose}>
-      <div className={`bg-white rounded-lg p-8 shadow-xl w-full ${widthClass}`} onClick={e => e.stopPropagation()}>
-        <div className="flex justify-between items-center mb-4">
-            <h3 className="text-lg font-bold">{title}</h3>
-            <button onClick={onClose} className="text-gray-500 hover:text-gray-800">
-                <span className="material-symbols-outlined">close</span>
-            </button>
+    <dialog ref={ref} aria-labelledby={titleId} className={'hub-dialog ' + widthClass}
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="dialog-inner">
+        <div className="dialog-header">
+          <h3 id={titleId} className="text-lg font-semibold">{title}</h3>
+          <button type="button" aria-label="关闭" onClick={onClose} className="dialog-close">×</button>
         </div>
-        {children}
+        <div className="dialog-body">{children}</div>
       </div>
-    </div>
+    </dialog>
   );
 };

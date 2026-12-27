@@ -8,6 +8,9 @@
     "url": "https://github.com/JohnBra/vite-web-extension.git"
   },
   "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node tests/browser/extension.cjs",
+    "typecheck": "tsc --noEmit",
     "build": "vite build --config vite.config.chrome.ts",
     "build:chrome": "vite build --config vite.config.chrome.ts",
     "build:firefox": "vite build --config vite.config.firefox.ts",

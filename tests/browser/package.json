@@ -1,0 +1,7 @@
+{
+  "name": "my-hub-browser-tests",
+  "private": true,
+  "devDependencies": {
+    "playwright": "1.59.1"
+  }
+}

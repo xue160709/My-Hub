@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
-const bundle = await build({ entryPoints: ['src/lib/browsing.ts'], bundle: true, write: false, format: 'esm' });
-const { dayKey, monthDays, recentDays, savedPages, duplicateGroups, frequentUnlisted, inactivePages,
+const bundle = await build({ stdin: { contents: "export * from './src/lib/browsing'; export * from './src/lib/bookmarkRemoval';", resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm' });
+const { duplicatePlan, removeCopies, dayKey, monthDays, recentDays, savedPages, duplicateGroups, frequentUnlisted, inactivePages,
   rankSites, rediscover, readDay, readDays, readFrequentDays, readRecentUrls, visitStats, journeys, readJourneys } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
 
@@ -142,4 +142,33 @@ test('frequent suggestions exclude automated reloads, remote visits and do not f
   const result = await readFrequentDays(dayKey(now), new AbortController().signal);
   assert.equal(lookups.length, 3);
   assert.deepEqual(frequentUnlisted(result, new Set()), [{ ...page('good'), days: 30, last: dayKey(now) }]);
+});
+
+test('one confirmation covers 305 groups, retains newest regardless of order and skips protected groups', () => {
+  const groups = Array.from({ length: 305 }, (_, i) => savedPages([
+    saved('a' + i, String(i)), saved('b' + i, String(i), { dateAdded: +now }), saved('c' + i, String(i)),
+  ]));
+  groups.push(savedPages([saved('p', 'protected', { unmodifiable: 'managed' }), saved('q','protected')]));
+  const plan = duplicatePlan(groups);
+  assert.equal(plan.length, 305);
+  assert.ok(plan.every(({ keep, remove }, i) => keep.node.id === 'b' + i && remove.length === 2));
+});
+
+test('bulk deletion skips changed targets and missing keepers, continues after failures', async t => {
+  t.after(() => { delete globalThis.chrome; });
+  const pages = savedPages(['a','b','c','d'].flatMap(key => [
+    saved(key, key), saved(key + 'keep', key, { dateAdded: +now }),
+  ]));
+  const plan = duplicatePlan(duplicateGroups(pages));
+  const nodes = new Map(pages.map(p => [p.node.id, { ...p.node }]));
+  nodes.delete('akeep');
+  nodes.get('b').parentId = 'moved';
+  globalThis.chrome = { bookmarks: {
+    get: async ids => ids.map(id => nodes.get(id)).filter(Boolean).reverse(),
+    remove: async id => { if (id === 'c') throw new Error('read-only'); nodes.delete(id); },
+  } };
+  const progress = [];
+  assert.deepEqual(await removeCopies(plan, n => progress.push(n)), { removed: 1, skipped: 3 });
+  assert.deepEqual(progress, [1,2,3,4]);
+  assert.deepEqual([...nodes.keys()], ['a','b','bkeep','c','ckeep','dkeep']);
 });

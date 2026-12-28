@@ -125,3 +125,10 @@
 @media (max-height: 460px) {
   .history-tools .view-switch:has(+ .history-controls) { margin-bottom: 0; }
 }
+
+.dedup-tools, .past-actions, .past-delete { display: flex; align-items: center; }
+.dedup-tools { flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-bottom: 16px; color: #616d7b; font-size: 13px; }
+.past-actions { width: 100%; gap: 10px; margin-top: 4px; }
+.past-delete { gap: 4px; padding: 4px; border-radius: 6px; }
+.dedup-tools .browse-action, .past-delete { color: #ad2929; }
+.dedup-tools .browse-action:hover:not(:disabled), .past-delete:hover { background: #fff1f1; }

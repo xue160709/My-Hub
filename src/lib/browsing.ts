@@ -41,7 +41,7 @@ export function inactivePages(pages: Saved[], period: { cutoff: number; urls: Se
     .sort((a, b) => (a.node.dateLastUsed || a.node.dateAdded!) - (b.node.dateLastUsed || b.node.dateAdded!));
 }
 
-export function rediscover(pages: Saved[], cutoff: number, previous: string[] = [], random = Math.random) {
+export function rediscover(pages: Saved[], cutoff: number, previous: string[] = [], random = Math.random, kept: string[] = []) {
   const old = new Map<string, Saved>();
   for (const page of pages) {
     const added = page.node.dateAdded;
@@ -56,7 +56,11 @@ export function rediscover(pages: Saved[], cutoff: number, previous: string[] = 
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   // Prefer unseen links even if the pool is too small for two disjoint draws.
-  pool.sort((a, b) => Number(previous.includes(a.url)) - Number(previous.includes(b.url)));
+  const priority = (page: Saved) => {
+    const index = kept.indexOf(page.node.id);
+    return index >= 0 ? index : kept.length + Number(previous.includes(page.url));
+  };
+  pool.sort((a, b) => priority(a) - priority(b));
   return { total: pool.length, picks: pool.slice(0, 6) };
 }
 

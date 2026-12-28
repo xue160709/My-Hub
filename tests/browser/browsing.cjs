@@ -184,6 +184,42 @@ async function main() {
     assert.equal(await page.getByLabel('旅程日期').inputValue(), '2026-12-26');
     await click('首页');
     await text('周日研究').waitFor();
+    await click('书签');
+    await click('书签考古');
+    await picks.first().waitFor();
+    const batch = await picks.allTextContents();
+    const deleteCard = '删除书签 · ' + batch[1];
+    await click(deleteCard);
+    await click('取消');
+    assert.deepEqual(await picks.allTextContents(), batch);
+    await click(deleteCard);
+    await click('确认删除');
+    await button(deleteCard).waitFor({ state: 'hidden' });
+    await text('共 10 个网页').waitFor();
+    assert.deepEqual((await picks.allTextContents()).slice(0,5), batch.filter((_, i) => i !== 1));
+    assert.equal(await page.evaluate(async title => (await chrome.bookmarks.search({ title })).length, batch[1]), 0);
+
+    await page.evaluate(async () => {
+      for (let i = 0; i < 21; i++) {
+        const url = 'https://copies.example/' + i;
+        for (let j = 0; j < 2; j++) await chrome.bookmarks.create({ title: '测试副本 ' + i + '-' + j, url });
+      }
+    });
+    await click('书签体检');
+    await button('重复网址 · 21 组').waitFor();
+    assert.equal(await page.locator('.duplicate-heading').count(), 20);
+    await click('一键删除重复书签');
+    await click('取消');
+    await click('一键删除重复书签');
+    await page.locator('dialog summary').click();
+    await shot('confirm');
+    await click('确认删除 21 条');
+    await text('已删除 21 条重复书签。').waitFor();
+    await text('没有发现重复网址。').waitFor();
+    const remaining = await page.evaluate(async () =>
+      (await chrome.bookmarks.search('copies.example')).map(node => node.url));
+    assert.equal(remaining.length, 21);
+    assert.equal(new Set(remaining).size, 21);
     assert.deepEqual(errors, []);
     console.log('Passed: six browsing features, real bookmark and history mutations, dated fixtures, navigation and layout.');
   } finally {

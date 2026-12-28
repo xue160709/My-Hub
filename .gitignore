@@ -391,3 +391,6 @@ $RECYCLE.BIN/
 #generated manifest
 public/manifest.json
 about.md
+
+# Local video production files
+/promo/

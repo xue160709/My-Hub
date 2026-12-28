@@ -1,20 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { differenceInCalendarDays, endOfDay, format, parseISO, startOfDay } from 'date-fns';
 import { Icon } from './Icon';
 
 interface DateNavigatorProps {
   onDateChange: (range: { startTime: number; endTime: number }) => void;
   availableDates: string[];
+  selected: string;
 }
 
-export function DateNavigator({ onDateChange, availableDates }: DateNavigatorProps) {
-  const [selected, setSelected] = useState('');
+export function DateNavigator({ onDateChange, availableDates, selected }: DateNavigatorProps) {
   const strip = useRef<HTMLDivElement>(null);
-  const dates = ['', ...availableDates];
+  const dates = ['', ...(selected && !availableDates.includes(selected) ? [...availableDates, selected].sort().reverse() : availableDates)];
   const index = dates.indexOf(selected);
 
   function choose(key: string) {
-    setSelected(key);
     const date = key ? parseISO(key) : null;
     onDateChange(date ? { startTime: startOfDay(date).getTime(), endTime: endOfDay(date).getTime() }
       : { startTime: 0, endTime: Date.now() });

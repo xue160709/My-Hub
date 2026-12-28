@@ -91,6 +91,7 @@ const sortBookmarksRecursively = (
 };
 
 export function useBookmarks() {
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sortOrder, setSortOrder] = useState<SortOrder>(getSortOrderFromStorage);
   const [rawBookmarks, setRawBookmarks] = useState<EnhancedBookmark[]>([]);
@@ -115,8 +116,9 @@ export function useBookmarks() {
 
       const mergedBookmarks = mergeTagsIntoBookmarks(bookmarkTree[0].children || [], tagsMap);
       // Chrome includes dateLastUsed in the tree. Avoid a history request per bookmark.
-      if (id === fetchId.current) setRawBookmarks(mergedBookmarks);
+      if (id === fetchId.current) { setRawBookmarks(mergedBookmarks); setLoadError(false); }
     } catch (error) {
+      if (id === fetchId.current) setLoadError(true);
       console.error('Error fetching bookmarks:', error);
     } finally {
       if (id === fetchId.current) setLoading(false);
@@ -354,7 +356,7 @@ export function useBookmarks() {
 
   return {
     bookmarks,
-    loading,
+    loading, loadError,
     isBulkUpdating,
     sortOrder,
     updateSortOrder,

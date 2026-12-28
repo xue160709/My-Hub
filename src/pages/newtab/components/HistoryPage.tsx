@@ -4,11 +4,15 @@ import { HistoryItem } from '../types';
 import { ItemCard } from './ItemCard';
 import { DateNavigator } from '../../../components/DateNavigator';
 import { SelectionActionBar, ActionItem } from '../../../components/SelectionActionBar';
-import { format, parseISO } from 'date-fns';
+import { format, parseISO, endOfDay } from 'date-fns';
 import { Modal } from '../../../components/Modal';
 import AddBookmarkForm from './AddBookmarkForm';
 import UnifiedSearchBar from '../../../components/UnifiedSearchBar';
-
+import { Calendar, Journeys, historyViews } from './HistoryInsights';
+import { ViewSwitch, VisitDetails } from './BrowsingUI';
+import { dayKey, type Page } from '../../../lib/browsing';
+import { indexBookmarks } from '../../../lib/home';
+import { useToday } from '../hooks/useHistoryRead';
 
 // Reusable Confirmation Modal
 const ConfirmationModal: React.FC<{
@@ -43,6 +47,26 @@ export const HistoryPage: React.FC = () => {
     availableDates,
   } = useEnhancedHistory();
 
+  const today = useToday();
+  const [view, setView] = useState<keyof typeof historyViews>('list');
+  const [day, setDay] = useState('');
+  const [saved, setSaved] = useState(new Set<string>());
+  const [inspect, setInspect] = useState<Page>();
+  useEffect(() => {
+    let revision = 0;
+    const refresh = async () => {
+      const id = ++revision;
+      try {
+        const tree = await chrome.bookmarks.getTree();
+        if (id === revision) setSaved(new Set(indexBookmarks(tree, []).keys()));
+      } catch { if (id === revision) setSaved(new Set()); }
+    };
+    const events = [chrome.bookmarks.onChanged, chrome.bookmarks.onCreated, chrome.bookmarks.onRemoved];
+    events.forEach(event => event.addListener(refresh));
+    void refresh();
+    return () => { revision++; events.forEach(event => event.removeListener(refresh)); };
+  }, []);
+
   const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
   const [confirmModal, setConfirmModal] = useState<{ isOpen: boolean; title: string; message: string; onConfirm: () => void }>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
@@ -62,6 +86,7 @@ export const HistoryPage: React.FC = () => {
   }, [hasMore, isLoading, loadMore]);
 
   useEffect(() => {
+    if (view !== 'list') return;
     const element = mainContentRef.current;
     if (element) {
         element.addEventListener('scroll', handleScroll);
@@ -69,10 +94,11 @@ export const HistoryPage: React.FC = () => {
             element.removeEventListener('scroll', handleScroll);
         };
     }
-  }, [handleScroll]);
+  }, [handleScroll, view]);
 
 
   const handleDateChange = useCallback(({ startTime, endTime }: { startTime: number; endTime: number }) => {
+    setDay(startTime ? dayKey(startTime) : '');
     setFilters(prev => ({ ...prev, startTime, endTime }));
   }, [setFilters]);
   
@@ -130,7 +156,11 @@ export const HistoryPage: React.FC = () => {
     });
   };
 
-  const itemActions = (item: HistoryItem) => [{
+  const itemActions = (item: HistoryItem) => [saved.has(item.url) ? {
+    label: '访问统计',
+    icon: 'history',
+    onClick: () => setInspect(item),
+  } : {
     label: '添加书签',
     icon: 'bookmark_add',
     onClick: () => handleOpenBookmarkModal(item),
@@ -153,11 +183,25 @@ export const HistoryPage: React.FC = () => {
     },
   ];
 
+  function show(next: keyof typeof historyViews, date?: string) {
+    if (next === view) return;
+    handleCancelSelection();
+    if (next === 'list' && !date) retry();
+    if (date) {
+      setDay(date);
+      if (next === 'list') setFilters({ search: '', startTime: +parseISO(date), endTime: +endOfDay(parseISO(date)) });
+    }
+    setView(next);
+    mainContentRef.current?.scrollTo({ top: 0 });
+  }
+  const dateProps = { date: day || today, today, choose: setDay, show };
+
   return (
     <div className="history-page h-full flex flex-col">
       <header className="history-tools">
-        <div className="history-controls">
-          <DateNavigator onDateChange={handleDateChange} availableDates={availableDates} />
+        <ViewSwitch label="历史视图" options={historyViews} value={view} onChange={next => show(next)} />
+        {view === 'list' && <div className="history-controls">
+          <DateNavigator selected={filters.startTime ? dayKey(filters.startTime) : ''} onDateChange={handleDateChange} availableDates={availableDates} />
           <div className="history-search">
             <div className="flex-1 min-w-0">
               <UnifiedSearchBar
@@ -172,10 +216,12 @@ export const HistoryPage: React.FC = () => {
               {isMultiSelectMode ? '取消' : '选择'}
             </button>
           </div>
-        </div>
+        </div>}
       </header>
       
       <main ref={mainContentRef} className="scroll-list flex-1 overflow-y-auto">
+        {view === 'calendar' ? <Calendar {...dateProps} initialDay={!!day} /> :
+          view === 'journeys' ? <Journeys key={dateProps.date} {...dateProps} saved={saved} /> : <>
         {deleteError && <div role="alert" className="flex gap-2 justify-between mb-4 text-red-700">
           {deleteError}<button className="shrink-0 underline" onClick={dismissDeleteError}>知道了</button>
         </div>}
@@ -218,6 +264,7 @@ export const HistoryPage: React.FC = () => {
                         title={item.title}
                         hostname={new URL(item.url).hostname}
                         actions={itemActions(item)}
+                        device={saved.has(item.url) ? '已收藏' : undefined}
                         visitCount={item.visitCount}
                         timeLabel={format(new Date(item.lastVisitTime), 'HH:mm')}
                         isMultiSelectMode={isMultiSelectMode}
@@ -234,7 +281,9 @@ export const HistoryPage: React.FC = () => {
         ) : (
           <p className="text-center text-gray-500 pt-16">没有符合条件的浏览记录。</p>
         )}
+        </>}
       </main>
+      {inspect && <VisitDetails page={inspect} close={() => setInspect(undefined)} />}
 
       <SelectionActionBar
         selectionCount={selectedItems.length}

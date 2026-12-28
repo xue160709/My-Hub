@@ -150,8 +150,9 @@ function destinationWeights(visits: Visit[], otherTimes: Map<string, number[]>) 
   return weights;
 }
 
-export function analyzeVisits(records: { item: chrome.history.HistoryItem; details: Detail[] }[], windows: Window[],
-  otherTimes = new Map<string, number[]>()) {
+type VisitRecord = { item: chrome.history.HistoryItem; details: Detail[] };
+
+export function cleanVisits(records: VisitRecord[], windows: Window[]) {
   const visits: Visit[] = [];
   for (const { item, details } of records) {
     const raw = webUrl(item.url);
@@ -173,7 +174,11 @@ export function analyzeVisits(records: { item: chrome.history.HistoryItem; detai
   }
   visits.sort((a, b) => a.time - b.time || Number(a.detail.visitId) - Number(b.detail.visitId));
   const excluded = automation(visits);
-  const clean = visits.filter(v => !excluded.has(v));
+  return { clean: visits.filter(v => !excluded.has(v)), filtered: excluded.size };
+}
+
+export function analyzeVisits(records: VisitRecord[], windows: Window[], otherTimes = new Map<string, number[]>()) {
+  const { clean, filtered } = cleanVisits(records, windows);
   const days: chrome.history.HistoryItem[][] = windows.map(() => []);
   const seen = windows.map(() => new Set<string>());
   for (let i = clean.length - 1; i >= 0; i--) {
@@ -182,7 +187,7 @@ export function analyzeVisits(records: { item: chrome.history.HistoryItem; detai
     seen[v.age].add(v.url);
     days[v.age].push({ ...v.item, lastVisitTime: v.time });
   }
-  return { days, weights: destinationWeights(clean, otherTimes), filtered: excluded.size };
+  return { days, weights: destinationWeights(clean, otherTimes), filtered };
 }
 
 // Bound extension API traffic. Only repeated destinations need

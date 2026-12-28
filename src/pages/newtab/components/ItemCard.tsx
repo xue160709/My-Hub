@@ -21,6 +21,7 @@ interface ItemCardProps {
   type?: 'history' | 'bookmark';
 
   // 扩展元数据 (替代旧的 badges)
+  footer?: React.ReactNode;
   timeLabel?: string;      // 格式化后的时间字符串，如 "2小时前"
   visitDays?: number;
   pageCount?: number;
@@ -46,6 +47,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({
   hostname,
   faviconUrl,
   tags,
+  footer,
   timeLabel,
   visitCount,
   visitDays,
@@ -201,7 +203,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({
       )}
 
       {/* -- Footer (Metadata) -- */}
-      {(metadataElements.length > 0 || space?.label || !!pageCount) && (
+      {(metadataElements.length > 0 || footer || space?.label || !!pageCount) && (
         <div className={`flex items-center flex-wrap gap-y-1 text-xs text-secondary mt-auto pt-3 ${isMultiSelectMode ? 'pl-8' : ''}`}>
           {space?.label && <span className="space-label" data-space={space.label}>{viewNames[space.label]}</span>}
           {metadataElements.reduce<React.ReactNode[]>((acc, el, i) => {
@@ -211,6 +213,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({
             acc.push(el);
             return acc;
           }, [])}
+          {footer}
           {pageCount && onShowPages && (
             <button type="button" aria-haspopup="dialog" aria-label={title + ' · ' + pageCount + ' 个页面'}
               className="ml-auto pl-2 text-main font-medium hover:underline" onClick={onShowPages}>

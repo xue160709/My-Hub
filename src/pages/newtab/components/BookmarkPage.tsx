@@ -20,6 +20,10 @@ import { OrganizeProgressModal } from '../../../components/OrganizeProgressModal
 import { exportBookmarksToHTML } from '../../../lib/bookmarkExport';
 import { organizeBookmarksBatch, OrganizeProgress } from '../../../services/bookmarkOrganizeService';
 import UnifiedSearchBar from '../../../components/UnifiedSearchBar';
+import { BookmarkInsights, bookmarkViews } from './BookmarkInsights';
+import { StatsButton, ViewSwitch, VisitDetails } from './BrowsingUI';
+import type { Page } from '../../../lib/browsing';
+import { webUrl } from '../../../lib/home';
 
 const PAGE_SIZE = 60;
 
@@ -214,8 +218,8 @@ const EditModal: React.FC<{
 
 export const BookmarkPage: React.FC = () => {
   const { 
-    bookmarks, 
-    loading, 
+    bookmarks,
+    loading, loadError,
     deleteBookmark, 
     updateBookmark, 
     updateBookmarkTags, 
@@ -240,6 +244,8 @@ export const BookmarkPage: React.FC = () => {
     applyBookmarkOrganizationBatch
   } = useBookmarks();
 
+  const [view, setView] = useState<keyof typeof bookmarkViews>('library');
+  const [inspect, setInspect] = useState<Page>();
   const [selectedFolderId, setSelectedFolderId] = useState('1');
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -249,7 +255,7 @@ export const BookmarkPage: React.FC = () => {
   useEffect(() => {
     setLimit(PAGE_SIZE);
     listRef.current?.scrollTo({ top: 0 });
-  }, [selectedFolderId, searchTerm, sortOrder]);
+  }, [selectedFolderId, searchTerm, sortOrder, view]);
   const [editingItem, setEditingItem] = useState<EnhancedBookmark | null>(null);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
@@ -479,6 +485,7 @@ export const BookmarkPage: React.FC = () => {
     },
   ];
 
+  if (loadError) return <p className="browse-empty" role="alert">读取书签失败。<button className="underline" onClick={refreshBookmarks}>重试</button></p>;
   if (loading) {
     return <p className="text-center text-secondary">正在加载书签…</p>;
   }
@@ -523,8 +530,8 @@ export const BookmarkPage: React.FC = () => {
         <div id="folder-list" className={foldersOpen ? 'folder-list expanded' : 'folder-list'}>
         <BookmarkFolderTree 
           nodes={bookmarks} 
-          selectedFolderId={selectedFolder?.id ?? selectedFolderId}
-          onSelectFolder={id => { setSelectedFolderId(id); setSearchTerm(''); setFoldersOpen(false); }}
+          selectedFolderId={view === 'library' ? selectedFolder?.id ?? selectedFolderId : ''}
+          onSelectFolder={id => { setView('library'); setSelectedFolderId(id); setSearchTerm(''); setFoldersOpen(false); }}
           createFolder={createFolder}
           renameFolder={renameFolder}
           deleteFolder={deleteFolder}
@@ -534,10 +541,19 @@ export const BookmarkPage: React.FC = () => {
       
       <main className="bookmark-list scroll-list" ref={listRef} onScroll={event => {
         const list = event.currentTarget;
-        if (limit < bookmarksToDisplay.length && list.scrollTop + list.clientHeight >= list.scrollHeight - 300) {
+        if (view === 'library' && limit < bookmarksToDisplay.length && list.scrollTop + list.clientHeight >= list.scrollHeight - 300) {
           setLimit(limit + PAGE_SIZE);
         }
       }}>
+        <div className="bookmark-views">
+          <ViewSwitch label="书签视图" options={bookmarkViews} value={view} onChange={next => {
+            if (next === view) return;
+            if (isMultiSelectMode) toggleMultiSelectMode();
+            setFoldersOpen(false);
+            setView(next);
+          }} />
+        </div>
+        {view !== 'library' ? <BookmarkInsights tree={bookmarks} view={view} inspect={setInspect} edit={setEditingItem} /> : <>
         <header className="bookmark-header">
           <h2 className="text-xl font-bold text-main">
             {isMultiSelectMode ? `已选 ${selectedBookmarkIds.length} 项` : (searchTerm ? `“${searchTerm}” 的搜索结果` : selectedFolder?.title || '书签')}
@@ -608,6 +624,8 @@ export const BookmarkPage: React.FC = () => {
                     hostname={URL.canParse(item.url!) ? new URL(item.url!).hostname : item.url!}
                     tags={item.tags}
                     actions={bookmarkActions(item)}
+                    footer={!isMultiSelectMode && webUrl(item.url) && <StatsButton
+                      page={{ url: item.url!, title: item.title || item.url! }} open={setInspect} />}
                     timeLabel={dateToDisplay ? formatDate(dateToDisplay) : undefined}
                     isMultiSelectMode={isMultiSelectMode}
                     isSelected={selectedIds.has(item.id)}
@@ -625,8 +643,10 @@ export const BookmarkPage: React.FC = () => {
             显示更多书签（已显示 {limit} / {bookmarksToDisplay.length}）
           </button>
         )}
+        </>}
       </main>
 
+      {inspect && <VisitDetails page={inspect} close={() => setInspect(undefined)} />}
       {editingItem && (
         <EditModal 
             item={editingItem} 
